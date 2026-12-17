@@ -1,0 +1,596 @@
+import SwiftUI
+import AppKit
+import Combine
+import UniformTypeIdentifiers
+
+struct ReaderView: View {
+    @EnvironmentObject var store: LibraryStore
+    @EnvironmentObject var pomodoro: PomodoroModel
+
+    let bookID: UUID
+    let initialPage: Int
+
+    @StateObject private var controller = ReaderController()
+    @State private var currentPage: Int
+    @State private var pageInput: String
+    @State private var resolvedURL: URL?
+    @State private var isAccessing = false
+    @State private var lastReportedPage: Int?
+    @State private var noteSaveWork: DispatchWorkItem?
+    @State private var dwellWork: DispatchWorkItem?
+    @State private var searchText = ""
+    @State private var showInspector = true
+    @State private var inspectorTab: InspectorTab = .outline
+    @State private var noteDraft = ""
+    @State private var showingRelink = false
+    @State private var showingResetConfirm = false
+
+    // Estático para o timer não reiniciar a cada redesenho da tela.
+    private static let minuteTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
+
+    enum InspectorTab: String, CaseIterable, Identifiable {
+        case outline = "Índice"
+        case bookmarks = "Marcadores"
+        case notes = "Notas"
+        case progress = "Progresso"
+        var id: String { rawValue }
+    }
+
+    init(bookID: UUID, initialPage: Int) {
+        self.bookID = bookID
+        self.initialPage = initialPage
+        _currentPage = State(initialValue: initialPage)
+        _pageInput = State(initialValue: "\(initialPage + 1)")
+    }
+
+    private var book: Book? { store.book(id: bookID) }
+
+    var body: some View {
+        Group {
+            if let book, let url = resolvedURL {
+                reader(book: book, url: url)
+            } else if let book {
+                missingFileView(book: book)
+            } else {
+                Text("Livro não encontrado.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .onAppear {
+            openResolvedFile()
+            store.touchOpened(id: bookID)
+            noteDraft = store.noteText(id: bookID, page: currentPage)
+        }
+        .onDisappear {
+            noteSaveWork?.cancel()
+            dwellWork?.cancel()
+            saveNoteDraft()
+            store.savePosition(id: bookID, page: currentPage)
+            stopAccessing()
+        }
+        .onReceive(Self.minuteTimer) { _ in
+            // Conta o minuto de leitura, sem dobrar com o Pomodoro em foco.
+            let pomodoroCounting = pomodoro.isRunning && pomodoro.phase == .focus
+            if NSApp.isActive && !pomodoroCounting && resolvedURL != nil {
+                store.addMinutes(1)
+            }
+        }
+        .onChange(of: noteDraft) { _ in
+            // Autosave: a nota não depende de clicar em Salvar nem de fechar a tela.
+            noteSaveWork?.cancel()
+            let work = DispatchWorkItem { saveNoteDraft() }
+            noteSaveWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+        }
+        .fileImporter(isPresented: $showingRelink,
+                      allowedContentTypes: [.pdf],
+                      allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                stopAccessing()
+                store.relinkBook(id: bookID, to: url)
+                openResolvedFile()
+            }
+        }
+    }
+
+    // MARK: - Leitor
+
+    private func reader(book: Book, url: URL) -> some View {
+        HSplitView {
+            VStack(spacing: 0) {
+                header(book: book)
+                Divider()
+                ZStack {
+                    PDFKitView(url: url, initialPage: initialPage, controller: controller) { page in
+                        handlePageChange(page)
+                    }
+                    .id(url.path)
+
+                    if let message = controller.loadErrorMessage {
+                        loadErrorView(message: message)
+                    }
+                }
+            }
+            .frame(minWidth: 460)
+
+            if showInspector {
+                inspector(book: book)
+                    .frame(width: 280)
+            }
+        }
+    }
+
+    private func loadErrorView(message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.largeTitle)
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+            Text("Seu progresso, marcadores e notas estão salvos. Se o arquivo foi substituído, aponte onde está a versão boa.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Localizar outro arquivo…") {
+                showingRelink = true
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func header(book: Book) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(book.title)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Text("Página \(currentPage + 1) de \(book.totalPages) • \(Int(book.studiedProgress * 100))% estudado")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button {
+                    store.toggleStudied(id: bookID, page: currentPage)
+                } label: {
+                    Label(book.isStudied(currentPage) ? "Estudada" : "Marcar estudada",
+                          systemImage: book.isStudied(currentPage) ? "checkmark.circle.fill" : "checkmark.circle")
+                }
+                .keyboardShortcut("d", modifiers: .command)
+                .help("Marcar/desmarcar esta página como estudada (⌘D)")
+
+                Button {
+                    store.addBookmark(id: bookID, page: currentPage)
+                } label: {
+                    Image(systemName: book.bookmarks.contains(where: { $0.page == currentPage })
+                          ? "bookmark.fill" : "bookmark")
+                }
+                .keyboardShortcut("b", modifiers: .command)
+                .help("Adicionar marcador nesta página (⌘B)")
+
+                Button {
+                    showInspector.toggle()
+                } label: {
+                    Image(systemName: "sidebar.right")
+                }
+                .help("Mostrar/ocultar painel lateral")
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    controller.goTo(page: currentPage - 1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .disabled(currentPage <= 0)
+
+                TextField("Página", text: $pageInput)
+                    .frame(width: 52)
+                    .multilineTextAlignment(.center)
+                    .onSubmit {
+                        if let value = Int(pageInput.trimmingCharacters(in: .whitespaces)),
+                           value >= 1, value <= book.totalPages {
+                            controller.goTo(page: value - 1)
+                            pageInput = "\(value)"
+                        } else {
+                            pageInput = "\(currentPage + 1)"
+                        }
+                    }
+
+                Text("de \(book.totalPages)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Button {
+                    controller.goTo(page: currentPage + 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                }
+                .disabled(currentPage >= book.totalPages - 1)
+
+                Divider().frame(height: 18)
+
+                Button {
+                    controller.zoomOut()
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                }
+                .keyboardShortcut("-", modifiers: .command)
+
+                Button("Ajustar") {
+                    controller.zoomToFit()
+                }
+
+                Button {
+                    controller.zoomIn()
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .keyboardShortcut("=", modifiers: .command)
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Buscar no PDF", text: $searchText)
+                        .frame(width: 140)
+                        .onSubmit { controller.search(searchText) }
+
+                    if controller.isSearching {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    if controller.searchCount > 0 {
+                        Text("\(controller.searchIndex + 1)/\(controller.searchCount)\(controller.searchTruncated ? "+" : "")")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Button {
+                            controller.previousSearchResult()
+                        } label: {
+                            Image(systemName: "chevron.up")
+                        }
+                        Button {
+                            controller.nextSearchResult()
+                        } label: {
+                            Image(systemName: "chevron.down")
+                        }
+                    }
+
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                            controller.clearSearch()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+    }
+
+    // MARK: - Painel lateral
+
+    private func inspector(book: Book) -> some View {
+        VStack(spacing: 0) {
+            Picker("", selection: $inspectorTab) {
+                ForEach(InspectorTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(10)
+
+            Divider()
+
+            switch inspectorTab {
+            case .outline:
+                outlineList
+            case .bookmarks:
+                bookmarkList(book: book)
+            case .notes:
+                notesPanel(book: book)
+            case .progress:
+                progressPanel(book: book)
+            }
+        }
+    }
+
+    private var outlineList: some View {
+        Group {
+            let items = controller.outline
+            if !controller.documentLoaded && controller.loadErrorMessage == nil {
+                VStack(spacing: 8) {
+                    ProgressView()
+                    Text("Carregando índice…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
+            } else if items.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "list.bullet")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text("Este PDF não tem índice interno.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
+            } else {
+                List(items) { item in
+                    Button {
+                        controller.goTo(page: item.page)
+                    } label: {
+                        HStack {
+                            Text(item.title)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                            Spacer()
+                            Text("\(item.page + 1)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.leading, CGFloat(item.level) * 14)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func bookmarkList(book: Book) -> some View {
+        VStack(spacing: 0) {
+            if book.bookmarks.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "bookmark")
+                        .font(.title2)
+                        .foregroundStyle(.secondary)
+                    Text("Nenhum marcador ainda.\nUse ⌘B para marcar a página atual.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding()
+            } else {
+                List {
+                    ForEach(book.bookmarks) { bookmark in
+                        HStack {
+                            Button {
+                                controller.goTo(page: bookmark.page)
+                            } label: {
+                                HStack {
+                                    Image(systemName: "bookmark.fill")
+                                        .foregroundStyle(.orange)
+                                    Text(bookmark.label)
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                store.deleteBookmark(id: bookID, bookmarkID: bookmark.id)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Excluir marcador")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func notesPanel(book: Book) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Nota da página \(currentPage + 1)")
+                .font(.subheadline.weight(.semibold))
+
+            TextEditor(text: $noteDraft)
+                .font(.body)
+                .frame(height: 130)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.secondary.opacity(0.35))
+                )
+
+            HStack {
+                Spacer()
+                Button("Salvar nota") {
+                    saveNoteDraft()
+                }
+                .keyboardShortcut("s", modifiers: .command)
+            }
+
+            if !book.notes.isEmpty {
+                Divider()
+                Text("Todas as notas")
+                    .font(.subheadline.weight(.semibold))
+                List(book.notes) { note in
+                    Button {
+                        controller.goTo(page: note.page)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Página \(note.page + 1)")
+                                .font(.caption.weight(.semibold))
+                            Text(note.text)
+                                .font(.callout)
+                                .lineLimit(2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Spacer()
+        }
+        .padding(12)
+    }
+
+    private func progressPanel(book: Book) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Leitura")
+                    .font(.subheadline.weight(.semibold))
+                ProgressView(value: book.readingProgress)
+                Text("Até a página \(book.furthestPage + 1) de \(book.totalPages) (\(Int(book.readingProgress * 100))%)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Estudado")
+                    .font(.subheadline.weight(.semibold))
+                ProgressView(value: book.studiedProgress)
+                Text("\(book.studiedPages.count) páginas marcadas (\(Int(book.studiedProgress * 100))%)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                store.markStudiedThrough(id: bookID, page: currentPage)
+            } label: {
+                Label("Marcar até aqui como estudado", systemImage: "checkmark.circle")
+            }
+
+            Divider()
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Exercícios feitos")
+                        .font(.subheadline.weight(.semibold))
+                    Text("\(book.exercisesDone)")
+                        .font(.title3.monospacedDigit())
+                }
+                Spacer()
+                Stepper("", value: Binding(
+                    get: { book.exercisesDone },
+                    set: { store.setExercisesDone(id: bookID, count: $0) }
+                ), in: 0...9999)
+                .labelsHidden()
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                showingResetConfirm = true
+            } label: {
+                Label("Zerar progresso deste livro", systemImage: "arrow.counterclockwise")
+            }
+            .confirmationDialog("Zerar o progresso?",
+                                isPresented: $showingResetConfirm,
+                                titleVisibility: .visible) {
+                Button("Zerar progresso", role: .destructive) {
+                    store.resetProgress(id: bookID)
+                    controller.goTo(page: 0)
+                }
+                Button("Cancelar", role: .cancel) {}
+            } message: {
+                Text("Páginas estudadas, exercícios e posição de leitura serão apagados. Marcadores e notas são mantidos.")
+            }
+
+            Spacer()
+        }
+        .padding(12)
+    }
+
+    private func missingFileView(book: Book) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "doc.questionmark")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+            Text("Não encontrei o arquivo deste livro.")
+                .font(.headline)
+            Text(book.path)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+            Text("Seu progresso, marcadores e notas estão salvos. É só apontar onde o PDF está agora.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Localizar arquivo…") {
+                showingRelink = true
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(30)
+    }
+
+    // MARK: - Ações
+
+    private func handlePageChange(_ page: Int) {
+        // Ignora reportes repetidos da mesma página (abertura, busca na página
+        // atual): sem isso, abrir o livro contaria página na meta do dia e a
+        // nota sendo digitada seria sobrescrita.
+        guard page != lastReportedPage else { return }
+        lastReportedPage = page
+        if page != currentPage {
+            saveNoteDraft()
+        }
+        currentPage = page
+        pageInput = "\(page + 1)"
+        noteDraft = store.noteText(id: bookID, page: page)
+        // Posição de retomada salva na hora; a página só conta na meta e no
+        // progresso depois de uma permanência mínima nela. Folhear rápido,
+        // pular pelo índice ou saltar para um resultado de busca não conta.
+        store.savePosition(id: bookID, page: page)
+        scheduleStudiedVisit(page: page)
+    }
+
+    private func scheduleStudiedVisit(page: Int) {
+        dwellWork?.cancel()
+        let work = DispatchWorkItem {
+            if currentPage == page && NSApp.isActive {
+                store.recordStudiedVisit(id: bookID, page: page)
+            }
+        }
+        dwellWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: work)
+    }
+
+    private func saveNoteDraft() {
+        if noteDraft != store.noteText(id: bookID, page: currentPage) {
+            store.setNote(id: bookID, page: currentPage, text: noteDraft)
+        }
+    }
+
+    private func openResolvedFile() {
+        stopAccessing()
+        guard let book, let url = store.resolveURL(for: book) else {
+            resolvedURL = nil
+            return
+        }
+        resolvedURL = url
+        isAccessing = url.startAccessingSecurityScopedResource()
+        store.updateResolvedPath(id: bookID, url: url)
+    }
+
+    private func stopAccessing() {
+        if isAccessing, let url = resolvedURL {
+            url.stopAccessingSecurityScopedResource()
+        }
+        isAccessing = false
+    }
+}

@@ -1,0 +1,4 @@
+.build/
+EstudaPDF.app/
+.DS_Store
+*.xcuserstate
