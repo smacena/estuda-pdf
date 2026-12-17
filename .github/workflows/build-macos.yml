@@ -1,0 +1,27 @@
+name: Build EstudaPDF (macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Compilar e montar o EstudaPDF.app
+        run: |
+          chmod +x criar-app.sh
+          ./criar-app.sh
+
+      - name: Compactar o app
+        run: ditto -c -k --keepParent EstudaPDF.app EstudaPDF-macOS.zip
+
+      - name: Publicar o app para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: EstudaPDF-macOS
+          path: EstudaPDF-macOS.zip
