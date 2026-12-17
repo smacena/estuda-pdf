@@ -10,6 +10,7 @@ struct EstudaPDFApp: App {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(pomodoro)
+                .tint(Theme.orange)
         }
         .windowResizability(.contentMinSize)
         .commands {

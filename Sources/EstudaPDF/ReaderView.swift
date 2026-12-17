@@ -212,6 +212,8 @@ struct ReaderView: View {
                     Label(book.isStudied(currentPage) ? "Estudada" : "Marcar estudada",
                           systemImage: book.isStudied(currentPage) ? "checkmark.circle.fill" : "checkmark.circle")
                 }
+                .buttonStyle(.bordered)
+                .tint(book.isStudied(currentPage) ? Theme.orange : nil)
                 .keyboardShortcut("d", modifiers: .command)
                 .help("Marcar/desmarcar esta página como estudada (⌘D)")
 
@@ -220,6 +222,7 @@ struct ReaderView: View {
                 } label: {
                     Label("Criar flashcard", systemImage: "plus.rectangle.on.rectangle")
                 }
+                .buttonStyle(.bordered)
                 .help("Cria um flashcard a partir do texto selecionado no PDF")
 
                 Button {
@@ -509,7 +512,7 @@ struct ReaderView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Leitura")
                     .font(.subheadline.weight(.semibold))
-                ProgressView(value: book.readingProgress)
+                ThinProgressBar(fraction: book.readingProgress)
                 Text("Até a página \(book.furthestPage + 1) de \(book.totalPages) (\(Int(book.readingProgress * 100))%)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -518,7 +521,7 @@ struct ReaderView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Estudado")
                     .font(.subheadline.weight(.semibold))
-                ProgressView(value: book.studiedProgress)
+                ThinProgressBar(fraction: book.studiedProgress)
                 Text("\(book.studiedPages.count) páginas marcadas (\(Int(book.studiedProgress * 100))%)")
                     .font(.caption)
                     .foregroundStyle(.secondary)

@@ -4,7 +4,7 @@ App nativo de macOS (SwiftUI + PDFKit) para estudar os PDFs dos cursos no MacBoo
 O problema que ele resolve não é abrir PDF — é **estudar**: continuar de onde parou,
 registrar o avanço e manter constância.
 
-## O que tem no app (versão 2.0)
+## O que tem no app (versão 2.1)
 
 - **Biblioteca** com os cursos, capa (primeira página), total de páginas e % estudado
 - **Leitor que reabre exatamente na página onde você parou**
@@ -18,6 +18,10 @@ registrar o avanço e manter constância.
 - **Flashcards com revisão espaçada** (novidade da v2): crie cartões a partir do
   texto selecionado no PDF ou manualmente, e revise os que vencem a cada dia.
   As revisões contam como atividade do dia e mantêm sua sequência
+
+- **Visual novo na v2.1**: laranja como cor de destaque, cartões de estatísticas
+  do dia, grade de livros em cartões horizontais com capa e botão de continuar,
+  busca e ordenação na biblioteca e Pomodoro em cartão na barra lateral
 
 Tudo funciona offline. Nenhum dado sai do seu Mac.
 

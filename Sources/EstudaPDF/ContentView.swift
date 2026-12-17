@@ -113,69 +113,98 @@ struct ContentView: View {
             List(selection: $selection) {
                 Section {
                     Label("Biblioteca", systemImage: "books.vertical")
+                        .font(.body.weight(.medium))
                         .tag(SidebarSelection.library)
+                        .listRowBackground(rowBackground(for: .library))
                     HStack {
                         Label("Flashcards", systemImage: "rectangle.on.rectangle")
+                            .font(.body.weight(.medium))
                         Spacer()
                         if store.dueFlashcardCount > 0 {
                             Text("\(store.dueFlashcardCount)")
                                 .font(.caption.weight(.bold).monospacedDigit())
-                                .padding(.horizontal, 7)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.25), in: Capsule())
+                                .background(Theme.orange, in: Capsule())
                         }
                     }
                     .tag(SidebarSelection.flashcards)
+                    .listRowBackground(rowBackground(for: .flashcards))
                 }
 
-                Section("Meus cursos") {
+                Section {
                     ForEach(store.books) { book in
-                        VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 10) {
+                            Text(String(book.title.prefix(1)).uppercased())
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 26, height: 26)
+                                .background(Theme.bookColor(for: book.title),
+                                            in: RoundedRectangle(cornerRadius: 7))
                             Text(book.title)
-                                .lineLimit(2)
-                            HStack(spacing: 8) {
-                                ProgressView(value: book.studiedProgress)
-                                    .frame(width: 70)
-                                Text("\(Int(book.studiedProgress * 100))% • pág. \(book.lastPage + 1)/\(book.totalPages)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
+                                .lineLimit(1)
+                            Spacer()
+                            Text("\(Int(book.studiedProgress * 100))%")
+                                .font(.callout.monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 2)
+                        .help("Página \(book.lastPage + 1) de \(book.totalPages)")
                         .tag(SidebarSelection.book(book.id))
+                        .listRowBackground(rowBackground(for: .book(book.id)))
                         .contextMenu {
                             Button("Remover da biblioteca", role: .destructive) {
                                 bookToRemove = book
                             }
                         }
                     }
+                } header: {
+                    Text("MEUS LIVROS")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
                 }
             }
             .listStyle(.sidebar)
 
-            Divider()
-
             VStack(spacing: 10) {
-                PomodoroView()
-
-                HStack {
+                HStack(spacing: 8) {
                     Button {
                         showingImporter = true
                     } label: {
-                        Label("Adicionar PDFs", systemImage: "plus")
+                        Label("Adicionar PDFs", systemImage: "plus.circle")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(Theme.orange.opacity(0.55),
+                                                  style: StrokeStyle(lineWidth: 1.2,
+                                                                     dash: [5, 4]))
+                            )
                     }
-                    Spacer()
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.orange)
+                    .help("Adicionar PDFs à biblioteca (⌘O)")
 
                     Button {
                         showingSettings = true
                     } label: {
                         Image(systemName: "gearshape")
+                            .padding(7)
                     }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
                     .help("Ajustes: metas e Pomodoro")
                 }
-                .buttonStyle(.borderless)
+
+                PomodoroView()
             }
             .padding(12)
         }
+    }
+
+    /// Fundo laranja suave do item selecionado, como no mockup.
+    private func rowBackground(for item: SidebarSelection) -> Color {
+        selection == item ? Theme.orange.opacity(0.22) : Color.clear
     }
 }

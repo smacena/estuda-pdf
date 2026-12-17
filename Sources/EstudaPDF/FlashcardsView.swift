@@ -28,6 +28,7 @@ struct FlashcardsView: View {
             .padding(24)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(Color(nsColor: .windowBackgroundColor))
         .sheet(isPresented: $showingNewCard) {
             FlashcardEditorView(
                 title: "Novo flashcard",
@@ -94,6 +95,7 @@ struct FlashcardsView: View {
                 Label("Novo cartão", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
+            .controlSize(.large)
         }
     }
 
@@ -105,7 +107,7 @@ struct FlashcardsView: View {
             VStack(spacing: 10) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 40))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Color.green)
                 Text("Revisão concluída!")
                     .font(.title3.weight(.semibold))
                 Text("Você fez \(reviewedCount) revisão(ões) nesta sessão.")
@@ -118,7 +120,9 @@ struct FlashcardsView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 24)
+            .padding(.vertical, 28)
+            .padding(.horizontal, 18)
+            .estudaCard(cornerRadius: 18)
         } else if sessionStarted, let cardID = queue.first,
                   let card = store.flashcard(id: cardID) {
             reviewCard(card)
@@ -137,7 +141,11 @@ struct FlashcardsView: View {
                     Label("Começar revisão", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .estudaCard(cornerRadius: 18)
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Nada para revisar agora.")
@@ -147,6 +155,9 @@ struct FlashcardsView: View {
                      : "Volte amanhã: os próximos cartões vencem nos próximos dias.")
                     .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+            .estudaCard(cornerRadius: 18)
         }
     }
 
@@ -164,7 +175,8 @@ struct FlashcardsView: View {
                 }
             }
             if initialCount > 0 {
-                ProgressView(value: Double(completedIDs.count), total: Double(initialCount))
+                ThinProgressBar(fraction: Double(completedIDs.count)
+                                / Double(initialCount))
             }
 
             Text(card.front)
@@ -187,15 +199,21 @@ struct FlashcardsView: View {
                             VStack(spacing: 2) {
                                 Text(grade.label)
                                     .font(.body.weight(.semibold))
+                                    .foregroundStyle(gradeColor(grade))
                                 Text(SpacedRepetition.intervalLabel(
                                     days: SpacedRepetition.previewIntervalDays(card: card, grade: grade)))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 9)
+                            .background(gradeColor(grade).opacity(0.13),
+                                        in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12)
+                                .stroke(gradeColor(grade).opacity(0.4), lineWidth: 1))
+                            .contentShape(RoundedRectangle(cornerRadius: 12))
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.plain)
                     }
                 }
             } else {
@@ -205,11 +223,21 @@ struct FlashcardsView: View {
                     Label("Mostrar resposta", systemImage: "eye")
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
-        .padding(18)
-        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        .padding(20)
+        .estudaCard(cornerRadius: 18)
+    }
+
+    private func gradeColor(_ grade: ReviewGrade) -> Color {
+        switch grade {
+        case .again: return .red
+        case .hard: return Theme.orange
+        case .good: return .green
+        case .easy: return .blue
+        }
     }
 
     private func startSession() {
@@ -291,7 +319,6 @@ struct FlashcardsView: View {
             } else {
                 ForEach(cards) { card in
                     cardRow(card)
-                    Divider()
                 }
             }
         }
@@ -310,7 +337,13 @@ struct FlashcardsView: View {
                 HStack(spacing: 8) {
                     Text(dueLabel(card))
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(SpacedRepetition.isDue(card) ? Color.orange : Color.secondary)
+                        .foregroundStyle(SpacedRepetition.isDue(card) ? Color.white : Color.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(SpacedRepetition.isDue(card)
+                                    ? Theme.orange
+                                    : Color.secondary.opacity(0.14),
+                                    in: Capsule())
                     if let origin = originText(card) {
                         Text(origin)
                             .font(.caption)
@@ -337,7 +370,8 @@ struct FlashcardsView: View {
             .buttonStyle(.borderless)
             .help("Excluir cartão")
         }
-        .padding(.vertical, 4)
+        .padding(14)
+        .estudaCard(cornerRadius: 14)
         .contextMenu {
             Button("Editar") { editingCard = card }
             Button("Excluir", role: .destructive) { cardToDelete = card }

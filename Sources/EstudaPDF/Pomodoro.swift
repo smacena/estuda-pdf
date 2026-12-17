@@ -33,6 +33,11 @@ final class PomodoroModel: ObservableObject {
     /// timers não atrasam o Pomodoro.
     private var endDate: Date?
 
+    /// Duração total da fase atual, para a barra de progresso do cartão.
+    var phaseTotalSeconds: Int {
+        max(1, (phase == .focus ? focusMinutes : breakMinutes) * 60)
+    }
+
     var formattedTime: String {
         String(format: "%02d:%02d", remainingSeconds / 60, remainingSeconds % 60)
     }
@@ -150,23 +155,39 @@ struct PomodoroView: View {
     @EnvironmentObject var pomodoro: PomodoroModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Image(systemName: pomodoro.phase == .focus ? "timer" : "cup.and.saucer")
-                Text(pomodoro.phase.label)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: pomodoro.phase == .focus ? "timer" : "cup.and.saucer.fill")
+                    .foregroundStyle(Theme.orange)
+                Text("Pomodoro")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Text(pomodoro.formattedTime)
-                    .font(.title3.monospacedDigit().weight(.semibold))
+                Text(pomodoro.phase.label)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.14), in: Capsule())
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    pomodoro.toggle()
-                } label: {
-                    Image(systemName: pomodoro.isRunning ? "pause.fill" : "play.fill")
-                }
-                .help(pomodoro.isRunning ? "Pausar" : "Iniciar")
+            Text(pomodoro.formattedTime)
+                .font(.system(size: 36, weight: .bold).monospacedDigit())
+
+            ThinProgressBar(
+                fraction: 1 - Double(pomodoro.remainingSeconds)
+                    / Double(pomodoro.phaseTotalSeconds),
+                height: 5
+            )
+
+            HStack(spacing: 12) {
+                Image(systemName: pomodoro.isRunning ? "pause.fill" : "play.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(pomodoro.phase == .focus ? "Sessão de foco" : "Hora da pausa")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Spacer()
 
                 Button {
                     pomodoro.skip()
@@ -182,17 +203,30 @@ struct PomodoroView: View {
                 }
                 .help("Reiniciar")
 
-                Spacer()
-
-                if pomodoro.completedCycles > 0 {
-                    Text("\(pomodoro.completedCycles) ciclo(s)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                Button {
+                    pomodoro.toggle()
+                } label: {
+                    Image(systemName: pomodoro.isRunning ? "pause.fill" : "play.fill")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Theme.orange, in: Circle())
+                        .shadow(color: Theme.orange.opacity(0.45),
+                                radius: 5, x: 0, y: 2)
                 }
+                .buttonStyle(.plain)
+                .help(pomodoro.isRunning ? "Pausar" : "Iniciar")
             }
             .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+
+            if pomodoro.completedCycles > 0 {
+                Text("\(pomodoro.completedCycles) ciclo(s) de foco concluído(s)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .padding(10)
-        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .padding(14)
+        .estudaCard(cornerRadius: 16)
     }
 }
