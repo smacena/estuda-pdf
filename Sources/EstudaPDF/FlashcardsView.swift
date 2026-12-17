@@ -341,7 +341,7 @@ struct FlashcardsView: View {
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(SpacedRepetition.isDue(card)
-                                    ? Theme.orange
+                                    ? Theme.orangeDark
                                     : Color.secondary.opacity(0.14),
                                     in: Capsule())
                     if let origin = originText(card) {
@@ -362,6 +362,7 @@ struct FlashcardsView: View {
             }
             .buttonStyle(.borderless)
             .help("Editar cartão")
+            .accessibilityLabel("Editar cartão")
             Button {
                 cardToDelete = card
             } label: {
@@ -369,6 +370,7 @@ struct FlashcardsView: View {
             }
             .buttonStyle(.borderless)
             .help("Excluir cartão")
+            .accessibilityLabel("Excluir cartão")
         }
         .padding(14)
         .estudaCard(cornerRadius: 14)

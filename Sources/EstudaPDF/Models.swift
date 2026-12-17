@@ -10,6 +10,25 @@ struct FailableDecodable<Element: Decodable>: Decodable {
     }
 }
 
+extension KeyedDecodingContainer {
+    /// Como `decodeIfPresent`, mas um campo com tipo errado (JSON editado à
+    /// mão, versão futura, corrupção parcial) vira o padrão em vez de
+    /// derrubar o elemento — ou a biblioteca — inteiro.
+    func decodeOrDefault<T: Decodable>(_ type: T.Type,
+                                       forKey key: Key,
+                                       default defaultValue: @autoclosure () -> T) -> T {
+        guard let value = try? decodeIfPresent(type, forKey: key) else {
+            return defaultValue()
+        }
+        return value
+    }
+
+    /// Variante para campos opcionais: ausente, `null` ou tipo errado viram nil.
+    func decodeOptionalOrNil<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
+        (try? decodeIfPresent(type, forKey: key)) ?? nil
+    }
+}
+
 // Os init(from:) abaixo usam decodeIfPresent com valores padrão de propósito:
 // se uma versão futura adicionar um campo novo, o JSON antigo continua
 // decodificando em vez de apagar a biblioteca inteira.
@@ -31,10 +50,10 @@ struct BookmarkItem: Identifiable, Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        page = try c.decodeIfPresent(Int.self, forKey: .page) ?? 0
-        label = try c.decodeIfPresent(String.self, forKey: .label) ?? "Página \(page + 1)"
-        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        id = c.decodeOrDefault(UUID.self, forKey: .id, default: UUID())
+        page = c.decodeOrDefault(Int.self, forKey: .page, default: 0)
+        label = c.decodeOrDefault(String.self, forKey: .label, default: "Página \(page + 1)")
+        createdAt = c.decodeOrDefault(Date.self, forKey: .createdAt, default: Date())
     }
 }
 
@@ -55,10 +74,10 @@ struct PageNote: Identifiable, Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        page = try c.decodeIfPresent(Int.self, forKey: .page) ?? 0
-        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
-        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        id = c.decodeOrDefault(UUID.self, forKey: .id, default: UUID())
+        page = c.decodeOrDefault(Int.self, forKey: .page, default: 0)
+        text = c.decodeOrDefault(String.self, forKey: .text, default: "")
+        updatedAt = c.decodeOrDefault(Date.self, forKey: .updatedAt, default: Date())
     }
 }
 
@@ -96,20 +115,20 @@ struct Book: Identifiable, Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Sem título"
-        fileName = try c.decodeIfPresent(String.self, forKey: .fileName) ?? ""
-        path = try c.decodeIfPresent(String.self, forKey: .path) ?? ""
-        bookmarkData = try c.decodeIfPresent(Data.self, forKey: .bookmarkData)
-        totalPages = try c.decodeIfPresent(Int.self, forKey: .totalPages) ?? 0
-        lastPage = try c.decodeIfPresent(Int.self, forKey: .lastPage) ?? 0
-        furthestPage = try c.decodeIfPresent(Int.self, forKey: .furthestPage) ?? 0
-        studiedPages = try c.decodeIfPresent([Int].self, forKey: .studiedPages) ?? []
-        exercisesDone = try c.decodeIfPresent(Int.self, forKey: .exercisesDone) ?? 0
-        bookmarks = (try c.decodeIfPresent([FailableDecodable<BookmarkItem>].self, forKey: .bookmarks) ?? []).compactMap(\.value)
-        notes = (try c.decodeIfPresent([FailableDecodable<PageNote>].self, forKey: .notes) ?? []).compactMap(\.value)
-        addedAt = try c.decodeIfPresent(Date.self, forKey: .addedAt) ?? Date()
-        lastOpenedAt = try c.decodeIfPresent(Date.self, forKey: .lastOpenedAt)
+        id = c.decodeOrDefault(UUID.self, forKey: .id, default: UUID())
+        title = c.decodeOrDefault(String.self, forKey: .title, default: "Sem título")
+        fileName = c.decodeOrDefault(String.self, forKey: .fileName, default: "")
+        path = c.decodeOrDefault(String.self, forKey: .path, default: "")
+        bookmarkData = c.decodeOptionalOrNil(Data.self, forKey: .bookmarkData)
+        totalPages = c.decodeOrDefault(Int.self, forKey: .totalPages, default: 0)
+        lastPage = c.decodeOrDefault(Int.self, forKey: .lastPage, default: 0)
+        furthestPage = c.decodeOrDefault(Int.self, forKey: .furthestPage, default: 0)
+        studiedPages = c.decodeOrDefault([Int].self, forKey: .studiedPages, default: [])
+        exercisesDone = c.decodeOrDefault(Int.self, forKey: .exercisesDone, default: 0)
+        bookmarks = c.decodeOrDefault([FailableDecodable<BookmarkItem>].self, forKey: .bookmarks, default: []).compactMap(\.value)
+        notes = c.decodeOrDefault([FailableDecodable<PageNote>].self, forKey: .notes, default: []).compactMap(\.value)
+        addedAt = c.decodeOrDefault(Date.self, forKey: .addedAt, default: Date())
+        lastOpenedAt = c.decodeOptionalOrNil(Date.self, forKey: .lastOpenedAt)
     }
 
     /// Progresso de leitura (pela página mais distante), 0...1
@@ -167,18 +186,18 @@ struct Flashcard: Identifiable, Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        bookID = try c.decodeIfPresent(UUID.self, forKey: .bookID)
-        front = try c.decodeIfPresent(String.self, forKey: .front) ?? ""
-        back = try c.decodeIfPresent(String.self, forKey: .back) ?? ""
-        page = try c.decodeIfPresent(Int.self, forKey: .page)
-        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
-        dueDate = try c.decodeIfPresent(Date.self, forKey: .dueDate) ?? createdAt
-        intervalDays = try c.decodeIfPresent(Int.self, forKey: .intervalDays) ?? 0
-        easeFactor = try c.decodeIfPresent(Double.self, forKey: .easeFactor)
-            ?? SpacedRepetition.defaultEaseFactor
-        repetitions = try c.decodeIfPresent(Int.self, forKey: .repetitions) ?? 0
-        lapses = try c.decodeIfPresent(Int.self, forKey: .lapses) ?? 0
+        id = c.decodeOrDefault(UUID.self, forKey: .id, default: UUID())
+        bookID = c.decodeOptionalOrNil(UUID.self, forKey: .bookID)
+        front = c.decodeOrDefault(String.self, forKey: .front, default: "")
+        back = c.decodeOrDefault(String.self, forKey: .back, default: "")
+        page = c.decodeOptionalOrNil(Int.self, forKey: .page)
+        createdAt = c.decodeOrDefault(Date.self, forKey: .createdAt, default: Date())
+        dueDate = c.decodeOrDefault(Date.self, forKey: .dueDate, default: createdAt)
+        intervalDays = c.decodeOrDefault(Int.self, forKey: .intervalDays, default: 0)
+        easeFactor = c.decodeOrDefault(Double.self, forKey: .easeFactor,
+                                       default: SpacedRepetition.defaultEaseFactor)
+        repetitions = c.decodeOrDefault(Int.self, forKey: .repetitions, default: 0)
+        lapses = c.decodeOrDefault(Int.self, forKey: .lapses, default: 0)
     }
 }
 
@@ -201,10 +220,10 @@ struct DayActivity: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        pages = try c.decodeIfPresent(Int.self, forKey: .pages) ?? 0
-        minutes = try c.decodeIfPresent(Int.self, forKey: .minutes) ?? 0
-        reviews = try c.decodeIfPresent(Int.self, forKey: .reviews) ?? 0
-        visited = try c.decodeIfPresent([String].self, forKey: .visited) ?? []
+        pages = c.decodeOrDefault(Int.self, forKey: .pages, default: 0)
+        minutes = c.decodeOrDefault(Int.self, forKey: .minutes, default: 0)
+        reviews = c.decodeOrDefault(Int.self, forKey: .reviews, default: 0)
+        visited = c.decodeOrDefault([String].self, forKey: .visited, default: [])
     }
 }
 
@@ -228,10 +247,10 @@ struct AppSettings: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        dailyPageGoal = try c.decodeIfPresent(Int.self, forKey: .dailyPageGoal) ?? 10
-        dailyMinuteGoal = try c.decodeIfPresent(Int.self, forKey: .dailyMinuteGoal) ?? 30
-        focusMinutes = try c.decodeIfPresent(Int.self, forKey: .focusMinutes) ?? 25
-        breakMinutes = try c.decodeIfPresent(Int.self, forKey: .breakMinutes) ?? 5
+        dailyPageGoal = c.decodeOrDefault(Int.self, forKey: .dailyPageGoal, default: 10)
+        dailyMinuteGoal = c.decodeOrDefault(Int.self, forKey: .dailyMinuteGoal, default: 30)
+        focusMinutes = c.decodeOrDefault(Int.self, forKey: .focusMinutes, default: 25)
+        breakMinutes = c.decodeOrDefault(Int.self, forKey: .breakMinutes, default: 5)
     }
 }
 
@@ -260,14 +279,16 @@ struct LibraryData: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        schemaVersion = c.decodeOrDefault(Int.self, forKey: .schemaVersion, default: 1)
         // Elemento malformado é descartado sem derrubar a biblioteca inteira.
-        books = (try c.decodeIfPresent([FailableDecodable<Book>].self, forKey: .books) ?? [])
+        books = c.decodeOrDefault([FailableDecodable<Book>].self, forKey: .books, default: [])
             .compactMap(\.value)
-        flashcards = (try c.decodeIfPresent([FailableDecodable<Flashcard>].self, forKey: .flashcards) ?? [])
+        flashcards = c.decodeOrDefault([FailableDecodable<Flashcard>].self, forKey: .flashcards, default: [])
             .compactMap(\.value)
-        activity = try c.decodeIfPresent([String: DayActivity].self, forKey: .activity) ?? [:]
-        settings = try c.decodeIfPresent(AppSettings.self, forKey: .settings) ?? AppSettings()
+        activity = c.decodeOrDefault([String: FailableDecodable<DayActivity>].self,
+                                     forKey: .activity, default: [:])
+            .compactMapValues(\.value)
+        settings = c.decodeOrDefault(AppSettings.self, forKey: .settings, default: AppSettings())
     }
 }
 

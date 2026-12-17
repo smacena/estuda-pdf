@@ -6,8 +6,9 @@
 # 1. `swiftc -parse` em todos os arquivos Swift do app e do harness
 #    (sintaxe; não substitui o build com SwiftUI/PDFKit no Xcode).
 # 2. Compila e executa os testes de lógica pura (Testes/main.swift junto
-#    com Models.swift, StudyLogic.swift e SpacedRepetition.swift reais).
-# 3. bash -n + shellcheck (se houver) no criar-app.sh e teste de argumentos.
+#    com Models.swift, StudyLogic.swift e SpacedRepetition.swift reais),
+#    em -Onone e em -O, com typecheck -warnings-as-errors nos arquivos puros.
+# 3. bash -n + shellcheck (se houver) nos scripts e teste de argumentos.
 # 4. Se um zip for passado, confere integridade e conteúdo esperado.
 set -euo pipefail
 
@@ -35,20 +36,31 @@ for file in Sources/EstudaPDF/*.swift Testes/main.swift; do
 done
 
 echo ""
-echo "== Testes de lógica pura =="
-TEST_BIN="$(mktemp -d)/estudapdf-logic-tests"
-"$SWIFTC" -swift-version 5 -Onone \
+echo "== Typecheck da lógica pura (warnings como erros) =="
+"$SWIFTC" -swift-version 5 -warnings-as-errors -typecheck \
   Sources/EstudaPDF/Models.swift \
   Sources/EstudaPDF/StudyLogic.swift \
-  Sources/EstudaPDF/SpacedRepetition.swift \
-  Testes/main.swift \
-  -o "$TEST_BIN"
-"$TEST_BIN"
+  Sources/EstudaPDF/SpacedRepetition.swift
+echo "typecheck ok"
+
+for opt in -Onone -O; do
+  echo ""
+  echo "== Testes de lógica pura ($opt) =="
+  TEST_BIN="$(mktemp -d)/estudapdf-logic-tests"
+  "$SWIFTC" -swift-version 5 "$opt" \
+    Sources/EstudaPDF/Models.swift \
+    Sources/EstudaPDF/StudyLogic.swift \
+    Sources/EstudaPDF/SpacedRepetition.swift \
+    Testes/main.swift \
+    -o "$TEST_BIN"
+  "$TEST_BIN"
+done
 
 echo ""
 echo "== criar-app.sh =="
 bash -n criar-app.sh
-echo "bash -n ok"
+bash -n Testes/run-tests.sh
+echo "bash -n ok (criar-app.sh e run-tests.sh)"
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck criar-app.sh Testes/run-tests.sh
   echo "shellcheck ok"

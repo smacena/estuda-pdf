@@ -100,11 +100,17 @@ let malformedJSON = """
 """
 if let decoded = decodeLibrary(malformedJSON) {
     check("elemento malformado não derruba a biblioteca", true)
-    checkEqual("livro malformado é descartado, o bom fica", decoded.books.map(\.title), ["Bom"])
-    checkEqual("marcador malformado é descartado", decoded.books.first?.bookmarks.count, 1)
-    checkEqual("nota malformada é descartada", decoded.books.first?.notes.count, 1)
-    checkEqual("flashcard malformado é descartado", decoded.flashcards.count, 1)
-    checkEqual("flashcard bom sobrevive", decoded.flashcards.first?.front, "Pergunta?")
+    // Campo com tipo errado vira o padrão e o elemento sobrevive:
+    // perder o livro/cartão inteiro por um campo seria pior.
+    checkEqual("livro com campos errados sobrevive com padrões",
+               decoded.books.map(\.title), ["Quebrado", "Bom"])
+    checkEqual("totalPages com tipo errado vira 0", decoded.books.first?.totalPages, 0)
+    checkEqual("marcador com página errada vira página 0",
+               decoded.books.last?.bookmarks.map(\.page), [0, 1])
+    checkEqual("nota escalar é descartada, a válida fica",
+               decoded.books.last?.notes.count, 1)
+    checkEqual("flashcard com frente errada sobrevive vazio",
+               decoded.flashcards.map(\.front), ["", "Pergunta?"])
 } else {
     check("elemento malformado não derruba a biblioteca", false)
 }
@@ -382,6 +388,677 @@ check("vencido hoje à noite conta como vencido",
       SpacedRepetition.isDue(dueTodayLate, now: now, calendar: utcCalendar))
 check("vencimento amanhã não conta",
       !SpacedRepetition.isDue(dueTomorrow, now: now, calendar: utcCalendar))
+
+// MARK: - Ampliação: agendador em sequências longas e invariantes
+
+func calendar(offsetHours: Int) -> Calendar {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(secondsFromGMT: offsetHours * 3600)!
+    return cal
+}
+
+// 30x Bom seguidos, avançando o relógio até o vencimento de cada vez.
+var simCard = Flashcard(front: "f", back: "b", createdAt: now, dueDate: now)
+var simNow = now
+var simIntervals: [Int] = []
+var simViolations = 0
+for _ in 0..<30 {
+    simCard = SpacedRepetition.schedule(card: simCard, grade: .good,
+                                        now: simNow, calendar: utcCalendar)
+    simIntervals.append(simCard.intervalDays)
+    if simCard.intervalDays < 1 || simCard.intervalDays > 3650 { simViolations += 1 }
+    if simCard.easeFactor < 1.3 || simCard.easeFactor > 3.0 { simViolations += 1 }
+    if simCard.dueDate <= utcCalendar.startOfDay(for: simNow) { simViolations += 1 }
+    simNow = simCard.dueDate
+}
+checkEqual("30x Bom: primeiros intervalos 1,3,8,20,50",
+           Array(simIntervals.prefix(5)), [1, 3, 8, 20, 50])
+check("30x Bom: intervalos nunca diminuem",
+      zip(simIntervals, simIntervals.dropFirst()).allSatisfy { $0 <= $1 })
+checkEqual("30x Bom: intervalo final bate no teto de 3650 dias",
+           simIntervals.last, 3650)
+checkEqual("30x Bom: repetições acumulam", simCard.repetitions, 30)
+checkClose("30x Bom: ease intacta", simCard.easeFactor, 2.5)
+checkEqual("30x Bom: nenhuma invariante quebrada", simViolations, 0)
+
+// Padrão misto repetido 6 vezes (30 revisões com lapso em cada ciclo).
+var mixed = Flashcard(front: "f", back: "b", createdAt: now, dueDate: now)
+var mixedViolations = 0
+for _ in 0..<6 {
+    for grade in [ReviewGrade.good, .good, .hard, .easy, .again] {
+        let before = mixed
+        mixed = SpacedRepetition.schedule(card: mixed, grade: grade,
+                                          now: now, calendar: utcCalendar)
+        if grade == .again {
+            if mixed.intervalDays != 0 || mixed.repetitions != 0 || mixed.dueDate != now {
+                mixedViolations += 1
+            }
+        } else if mixed.intervalDays < 1 || mixed.dueDate <= now {
+            mixedViolations += 1
+        }
+        if mixed.easeFactor < 1.3 || mixed.easeFactor > 3.0 { mixedViolations += 1 }
+        if mixed.lapses < before.lapses { mixedViolations += 1 }
+    }
+}
+checkEqual("padrão misto 30 revisões: lapsos por ciclo", mixed.lapses, 6)
+checkEqual("padrão misto termina zerado pelo De novo", mixed.repetitions, 0)
+checkEqual("padrão misto: nenhuma invariante quebrada", mixedViolations, 0)
+checkClose("padrão misto: ease desce até o piso", mixed.easeFactor, 1.3)
+
+// Difícil repetido: intervalo cresce devagar, ease bate no piso.
+var hardSim = Flashcard(front: "f", back: "b", createdAt: now, dueDate: now)
+var hardIntervals: [Int] = []
+for _ in 0..<20 {
+    hardSim = SpacedRepetition.schedule(card: hardSim, grade: .hard,
+                                        now: now, calendar: utcCalendar)
+    hardIntervals.append(hardSim.intervalDays)
+}
+checkEqual("20x Difícil: primeiros intervalos crescem", Array(hardIntervals.prefix(4)), [1, 2, 3, 4])
+check("20x Difícil: intervalo final maior que o inicial",
+      (hardIntervals.last ?? 0) > 1)
+checkClose("20x Difícil: ease no piso", hardSim.easeFactor, 1.3)
+checkEqual("20x Difícil: repetições", hardSim.repetitions, 20)
+
+// Fácil repetido: ease bate no teto e intervalo no teto.
+var easySim = Flashcard(front: "f", back: "b", createdAt: now, dueDate: now)
+for _ in 0..<15 {
+    easySim = SpacedRepetition.schedule(card: easySim, grade: .easy,
+                                        now: now, calendar: utcCalendar)
+}
+checkClose("15x Fácil: ease no teto", easySim.easeFactor, 3.0)
+checkEqual("15x Fácil: intervalo no teto", easySim.intervalDays, 3650)
+checkEqual("15x Fácil: repetições", easySim.repetitions, 15)
+
+// De novo repetido em cartão novo: nunca conta lapso, sempre repete na sessão.
+var againSim = Flashcard(front: "f", back: "b", createdAt: now, dueDate: now)
+for _ in 0..<10 {
+    againSim = SpacedRepetition.schedule(card: againSim, grade: .again,
+                                         now: now, calendar: utcCalendar)
+}
+checkEqual("10x De novo em cartão novo: sem lapsos", againSim.lapses, 0)
+checkEqual("10x De novo: intervalo sempre 0", againSim.intervalDays, 0)
+checkClose("10x De novo: ease no piso", againSim.easeFactor, 1.3)
+check("10x De novo: sempre vence agora", againSim.dueDate == now)
+
+// Cartão maduro que falha e reaprende do zero.
+var mature = Flashcard(front: "f", back: "b", intervalDays: 180,
+                       easeFactor: 2.6, repetitions: 8, lapses: 0)
+mature = scheduled(mature, .again)
+checkEqual("maduro De novo: lapso", mature.lapses, 1)
+mature = scheduled(mature, .good)
+checkEqual("maduro reaprendendo: Bom = 1 dia", mature.intervalDays, 1)
+mature = scheduled(mature, .good)
+checkEqual("maduro reaprendendo: Bom = 3 dias", mature.intervalDays, 3)
+checkEqual("maduro reaprendendo: lapso preservado", mature.lapses, 1)
+
+// Matriz de estados x notas: preview = schedule e invariantes sempre valem.
+let cardStates: [(String, Flashcard)] = [
+    ("novo", Flashcard(front: "f", back: "b")),
+    ("rep1", Flashcard(front: "f", back: "b", intervalDays: 1, repetitions: 1)),
+    ("rep2", Flashcard(front: "f", back: "b", intervalDays: 3, repetitions: 2)),
+    ("maduro ease mínima", Flashcard(front: "f", back: "b", intervalDays: 100,
+                                     easeFactor: 1.3, repetitions: 9)),
+    ("maduro ease máxima", Flashcard(front: "f", back: "b", intervalDays: 100,
+                                     easeFactor: 3.0, repetitions: 9)),
+    ("rep sem intervalo", Flashcard(front: "f", back: "b", intervalDays: 0,
+                                    repetitions: 5)),
+    ("intervalo no teto", Flashcard(front: "f", back: "b", intervalDays: 3650,
+                                    repetitions: 12)),
+    ("corrompido", Flashcard(front: "f", back: "b", intervalDays: Int.max,
+                             easeFactor: .nan, repetitions: Int.max, lapses: -3)),
+    ("negativo", Flashcard(front: "f", back: "b", intervalDays: -10,
+                           easeFactor: -1, repetitions: -2, lapses: -1)),
+]
+for (stateName, stateCard) in cardStates {
+    for grade in ReviewGrade.allCases {
+        let result = scheduled(stateCard, grade)
+        let preview = SpacedRepetition.previewIntervalDays(card: stateCard, grade: grade)
+        var ok = preview == result.intervalDays
+            && result.easeFactor >= 1.3 && result.easeFactor <= 3.0
+            && result.repetitions >= 0 && result.repetitions <= 100_000
+            && result.lapses >= 0
+        if grade == .again {
+            ok = ok && result.intervalDays == 0 && result.repetitions == 0
+                && result.dueDate == now
+        } else {
+            ok = ok && result.intervalDays >= 1 && result.intervalDays <= 3650
+                && result.dueDate > utcCalendar.startOfDay(for: now)
+        }
+        check("invariantes \(stateName) + \(grade.label)", ok)
+    }
+}
+checkEqual("rótulo intervalo negativo vira agora",
+           SpacedRepetition.intervalLabel(days: -5), "agora")
+checkEqual("dueDate intervalo negativo é hoje",
+           DayKey.string(for: SpacedRepetition.dueDate(intervalDays: -3, now: now,
+                                                       calendar: utcCalendar),
+                         calendar: utcCalendar),
+           "2026-12-16")
+checkEqual("dueDate intervalo gigante tem teto",
+           SpacedRepetition.dueDate(intervalDays: Int.max, now: now, calendar: utcCalendar),
+           SpacedRepetition.dueDate(intervalDays: 3650, now: now, calendar: utcCalendar))
+
+// Fila de vencidos: desempates e bordas.
+let tieA = Flashcard(front: "A", back: "b", createdAt: date(2026, 12, 5),
+                     dueDate: date(2026, 12, 16, 0))
+let tieB = Flashcard(front: "B", back: "b", createdAt: date(2026, 12, 1),
+                     dueDate: date(2026, 12, 16, 0))
+checkEqual("fila desempata pela criação",
+           SpacedRepetition.dueCards([tieA, tieB], now: now,
+                                     calendar: utcCalendar).map(\.front),
+           ["B", "A"])
+checkEqual("fila vazia sem cartões",
+           SpacedRepetition.dueCards([], now: now, calendar: utcCalendar).count, 0)
+checkEqual("fila vazia só com futuros",
+           SpacedRepetition.dueCards([dueTomorrow], now: now,
+                                     calendar: utcCalendar).count, 0)
+check("vencimento exatamente à meia-noite de amanhã não é hoje",
+      !SpacedRepetition.isDue(
+        Flashcard(front: "f", back: "b", dueDate: date(2026, 12, 17, 0)),
+        now: now, calendar: utcCalendar))
+check("vencimento à meia-noite de hoje já venceu",
+      SpacedRepetition.isDue(
+        Flashcard(front: "f", back: "b", dueDate: date(2026, 12, 16, 0)),
+        now: date(2026, 12, 16, 0), calendar: utcCalendar))
+
+// MARK: - Ampliação: decode tolerante / fuzz leve
+
+check("JSON truncado não decodifica", decodeLibrary("{\"books\": [") == nil)
+check("JSON vazio não decodifica", decodeLibrary("") == nil)
+check("JSON array na raiz não decodifica", decodeLibrary("[]") == nil)
+check("JSON null na raiz não decodifica", decodeLibrary("null") == nil)
+check("JSON texto na raiz não decodifica", decodeLibrary("\"oi\"") == nil)
+
+if let only = decodeLibrary("{\"books\": \"não é array\", \"flashcards\": [{\"front\": \"p\", \"back\": \"r\"}]}") {
+    checkEqual("books com tipo errado vira vazio", only.books.count, 0)
+    checkEqual("flashcards sobrevivem a books errado", only.flashcards.count, 1)
+} else { check("books com tipo errado não derruba o resto", false) }
+
+if let only = decodeLibrary("{\"flashcards\": 42, \"books\": [{\"title\": \"Livro\", \"totalPages\": 10}]}") {
+    checkEqual("flashcards com tipo errado vira vazio", only.flashcards.count, 0)
+    checkEqual("livro sobrevive a flashcards errado", only.books.first?.title, "Livro")
+} else { check("flashcards com tipo errado não derruba o resto", false) }
+
+if let only = decodeLibrary("{\"activity\": [1,2], \"settings\": \"x\", \"schemaVersion\": \"dois\"}") {
+    checkEqual("activity com tipo errado vira vazia", only.activity.count, 0)
+    checkEqual("settings com tipo errado vira padrão", only.settings.dailyPageGoal, 10)
+    checkEqual("schemaVersion com tipo errado vira 1", only.schemaVersion, 1)
+} else { check("activity/settings errados não derrubam", false) }
+
+if let mixedActivity = decodeLibrary("""
+{"activity": {
+  "2026-12-16": {"pages": 3, "minutes": "muito", "reviews": 2, "visited": [1, "a"]},
+  "2026-12-15": 42,
+  "2026-12-14": {"pages": 1}
+}}
+""") {
+    checkEqual("dia escalar é descartado, os outros ficam",
+               mixedActivity.activity.count, 2)
+    checkEqual("campo errado do dia vira 0, resto fica",
+               mixedActivity.activity["2026-12-16"]?.pages, 3)
+    checkEqual("minutes com tipo errado vira 0",
+               mixedActivity.activity["2026-12-16"]?.minutes, 0)
+    checkEqual("visited com tipo errado vira vazio",
+               mixedActivity.activity["2026-12-16"]?.visited, [])
+} else { check("activity mista decodifica", false) }
+
+if let badFields = decodeLibrary("""
+{"books": [{
+  "id": "não-é-uuid", "title": 7, "fileName": null, "path": ["/tmp"],
+  "bookmarkData": "!!!não-base64!!!", "totalPages": 10.5, "lastPage": "3",
+  "furthestPage": true, "studiedPages": [0, "um", 2], "exercisesDone": -4,
+  "bookmarks": "nenhum", "notes": null,
+  "addedAt": "ontem", "lastOpenedAt": "nunca"
+}],
+ "flashcards": [{
+  "id": 1, "bookID": "xyz", "front": "p", "back": null, "page": "dois",
+  "createdAt": "2026-13-45T99:99:99Z", "dueDate": 123,
+  "intervalDays": "3", "easeFactor": "alto", "repetitions": 2.7, "lapses": -1
+ }],
+ "settings": {"dailyPageGoal": "10", "dailyMinuteGoal": 45,
+              "focusMinutes": null, "breakMinutes": 7}}
+""") {
+    let book = badFields.books.first
+    check("livro com todos os campos errados sobrevive", book != nil)
+    checkEqual("title errado vira Sem título", book?.title, "Sem título")
+    checkEqual("totalPages fracionário vira 0", book?.totalPages, 0)
+    checkEqual("studiedPages com elemento errado vira vazio", book?.studiedPages, [])
+    check("bookmarkData inválido vira nil", book?.bookmarkData == nil)
+    check("lastOpenedAt inválido vira nil", book?.lastOpenedAt == nil)
+    let card = badFields.flashcards.first
+    check("flashcard com campos errados sobrevive", card != nil)
+    check("bookID inválido vira nil", card?.bookID == nil)
+    check("page com tipo errado vira nil", card?.page == nil)
+    checkEqual("back null vira vazio", card?.back, "")
+    checkClose("easeFactor com tipo errado vira padrão", card?.easeFactor ?? 0, 2.5)
+    checkEqual("repetitions fracionário vira 0", card?.repetitions, 0)
+    checkEqual("settings campo errado vira padrão, certo fica",
+               [badFields.settings.dailyPageGoal, badFields.settings.dailyMinuteGoal,
+                badFields.settings.focusMinutes, badFields.settings.breakMinutes],
+               [10, 45, 25, 7])
+} else { check("campos errados em tudo decodifica", false) }
+
+if let extremeJSON = decodeLibrary("""
+{"books": [{"title": "Grande", "totalPages": 9223372036854775807,
+            "lastPage": -9223372036854775807,
+            "studiedPages": [0, 9223372036854775807]}],
+ "flashcards": [{"front": "p", "back": "r", "intervalDays": 9223372036854775807,
+                 "easeFactor": 1e308, "repetitions": 9223372036854775807}]}
+""") {
+    let cleaned = StudyLogic.sanitized(extremeJSON)
+    checkEqual("JSON extremo: intervalo saneado tem teto",
+               cleaned.flashcards.first?.intervalDays, 3650)
+    checkClose("JSON extremo: ease gigante saneada tem teto",
+               cleaned.flashcards.first?.easeFactor ?? 0, 3.0)
+    checkEqual("JSON extremo: lastPage negativo saneado",
+               cleaned.books.first?.lastPage, 0)
+    checkClose("JSON extremo: progresso continua em 0...1",
+               cleaned.books.first?.readingProgress ?? -1, 0)
+} else { check("JSON com números extremos decodifica", false) }
+
+// IDs duplicados vindos do JSON: sanitização mantém o primeiro.
+let dupID = "22222222-2222-2222-2222-222222222222"
+if let dupJSON = decodeLibrary("""
+{"books": [
+   {"id": "\(dupID)", "title": "Primeiro", "totalPages": 10},
+   {"id": "\(dupID)", "title": "Segundo", "totalPages": 20}],
+ "flashcards": [
+   {"id": "\(dupID)", "front": "primeiro", "back": "r"},
+   {"id": "\(dupID)", "front": "segundo", "back": "r"}]}
+""") {
+    let cleaned = StudyLogic.sanitized(dupJSON)
+    checkEqual("JSON ids duplicados: fica o primeiro livro",
+               cleaned.books.map(\.title), ["Primeiro"])
+    checkEqual("JSON ids duplicados: fica o primeiro cartão",
+               cleaned.flashcards.map(\.front), ["primeiro"])
+} else { check("JSON com ids duplicados decodifica", false) }
+
+// Campos desconhecidos (versão futura) são ignorados.
+if let future = decodeLibrary("""
+{"schemaVersion": 99, "campoNovo": {"x": 1},
+ "books": [{"title": "Futuro", "totalPages": 5, "corDaCapa": "azul"}]}
+""") {
+    checkEqual("JSON de versão futura decodifica", future.books.first?.title, "Futuro")
+    checkEqual("schema futuro é preservado na sanitização",
+               StudyLogic.sanitized(future).schemaVersion, 99)
+} else { check("JSON de versão futura decodifica", false) }
+
+// MARK: - Ampliação: DayKey, streak e poda nas bordas
+
+checkEqual("DayKey fuso +14 já é amanhã",
+           DayKey.string(for: date(2026, 1, 1, 12), calendar: calendar(offsetHours: 14)),
+           "2026-01-02")
+checkEqual("DayKey fuso -12 ainda é ontem",
+           DayKey.string(for: date(2026, 1, 1, 12), calendar: calendar(offsetHours: -12)),
+           "2026-01-01")
+checkEqual("DayKey meia-noite exata",
+           DayKey.string(for: date(2026, 2, 28, 0), calendar: utcCalendar),
+           "2026-02-28")
+checkEqual("streak atravessa virada de ano", StudyLogic.streak(activity: [
+    "2027-01-01": DayActivity(pages: 1),
+    "2026-12-31": DayActivity(pages: 1),
+    "2026-12-30": DayActivity(pages: 1),
+], today: date(2027, 1, 1), calendar: utcCalendar), 3)
+checkEqual("streak em fevereiro bissexto", StudyLogic.streak(activity: [
+    "2024-03-01": DayActivity(pages: 1),
+    "2024-02-29": DayActivity(pages: 1),
+    "2024-02-28": DayActivity(pages: 1),
+], today: date(2024, 3, 1), calendar: utcCalendar), 3)
+checkEqual("streak fevereiro não bissexto", StudyLogic.streak(activity: [
+    "2026-03-01": DayActivity(pages: 1),
+    "2026-02-28": DayActivity(pages: 1),
+    "2026-02-27": DayActivity(pages: 1),
+], today: date(2026, 3, 1), calendar: utcCalendar), 3)
+
+// 30 dias seguidos gerados, com buraco no dia 15 a partir de hoje.
+var longActivity: [String: DayActivity] = [:]
+for offset in 0..<30 where offset != 15 {
+    let day = utcCalendar.date(byAdding: .day, value: -offset, to: today)!
+    longActivity[DayKey.string(for: day, calendar: utcCalendar)] =
+        DayActivity(pages: 1)
+}
+checkEqual("streak longo para no buraco de 1 dia",
+           StudyLogic.streak(activity: longActivity, today: today,
+                             calendar: utcCalendar), 15)
+longActivity[DayKey.string(for: utcCalendar.date(byAdding: .day, value: -15,
+                                                 to: today)!,
+                           calendar: utcCalendar)] = DayActivity(reviews: 1)
+checkEqual("streak longo completo de 30 dias",
+           StudyLogic.streak(activity: longActivity, today: today,
+                             calendar: utcCalendar), 30)
+checkEqual("atividade futura não estica o streak", streak([
+    "2026-12-17": DayActivity(pages: 1),
+    "2026-12-16": DayActivity(pages: 1),
+]), 1)
+checkEqual("chave de dia inválida é ignorada", streak([
+    "não-é-data": DayActivity(pages: 9),
+    "2026-12-16": DayActivity(pages: 1),
+]), 1)
+check("hasActivity nil é falso", !StudyLogic.hasActivity(nil))
+check("hasActivity zerado é falso", !StudyLogic.hasActivity(DayActivity()))
+check("hasActivity só visited é falso",
+      !StudyLogic.hasActivity(DayActivity(visited: ["a:1"])))
+check("hasActivity negativo é falso",
+      !StudyLogic.hasActivity(DayActivity(pages: -1, minutes: -1, reviews: -1)))
+check("hasActivity minutos conta", StudyLogic.hasActivity(DayActivity(minutes: 1)))
+
+// Poda na fronteira exata dos 400 dias (corte em 2025-11-11).
+let boundaryPruned = StudyLogic.prunedActivity([
+    "2025-11-10": DayActivity(pages: 1),
+    "2025-11-11": DayActivity(pages: 1),
+    "2025-11-12": DayActivity(pages: 1),
+    "2026-12-16": DayActivity(pages: 1),
+], today: today, calendar: utcCalendar)
+checkEqual("poda mantém o dia exato do corte",
+           boundaryPruned.keys.sorted(),
+           ["2025-11-11", "2025-11-12", "2026-12-16"])
+let zeroRetention = StudyLogic.prunedActivity([
+    "2026-12-15": DayActivity(pages: 1),
+    "2026-12-16": DayActivity(pages: 1),
+    "2026-12-17": DayActivity(pages: 1),
+], today: today, calendar: utcCalendar, retentionDays: 0)
+checkEqual("poda retenção 0 mantém hoje e futuro",
+           zeroRetention.keys.sorted(), ["2026-12-16", "2026-12-17"])
+checkEqual("poda de dicionário vazio",
+           StudyLogic.prunedActivity([:], today: today,
+                                     calendar: utcCalendar).count, 0)
+
+// MARK: - Ampliação: progresso, clamp e sanitização nas bordas
+
+check("página válida primeira", StudyLogic.isValidPage(totalPages: 10, page: 0))
+check("página válida última", StudyLogic.isValidPage(totalPages: 10, page: 9))
+check("página igual ao total é inválida",
+      !StudyLogic.isValidPage(totalPages: 10, page: 10))
+check("página negativa é inválida",
+      !StudyLogic.isValidPage(totalPages: 10, page: -1))
+check("livro sem páginas não tem página válida",
+      !StudyLogic.isValidPage(totalPages: 0, page: 0))
+check("total negativo não tem página válida",
+      !StudyLogic.isValidPage(totalPages: -5, page: 0))
+checkClose("progresso 0 de 10", StudyLogic.progress(numerator: 0, denominator: 10), 0)
+checkClose("progresso 10 de 10", StudyLogic.progress(numerator: 10, denominator: 10), 1)
+checkClose("progresso denominador negativo",
+           StudyLogic.progress(numerator: 5, denominator: -10), 0)
+checkClose("progresso numerador gigante",
+           StudyLogic.progress(numerator: Int.max, denominator: 3), 1)
+
+var onePage = Book(title: "Um", fileName: "um.pdf", path: "/tmp/um.pdf", totalPages: 1)
+onePage.lastPage = 7
+onePage.furthestPage = 7
+onePage.studiedPages = [0, 0, 1]
+StudyLogic.clampBook(&onePage)
+checkEqual("livro de 1 página: posição clampada", onePage.lastPage, 0)
+checkEqual("livro de 1 página: estudadas clampadas", onePage.studiedPages, [0])
+checkClose("livro de 1 página estudada: 100%", onePage.studiedProgress, 1)
+check("isStudied página estudada", onePage.isStudied(0))
+check("isStudied página fora do livro", !onePage.isStudied(1))
+
+var negativeTotal = Book(title: "Neg", fileName: "n.pdf", path: "/tmp/n.pdf",
+                         totalPages: -5)
+negativeTotal.notes = [PageNote(page: 3, text: "preservar")]
+negativeTotal.studiedPages = [3, 3, -1]
+StudyLogic.clampBook(&negativeTotal)
+checkEqual("total negativo preserva notas", negativeTotal.notes.map(\.text),
+           ["preservar"])
+checkEqual("total negativo limpa estudadas inválidas",
+           negativeTotal.studiedPages, [3])
+checkClose("total negativo progresso zero", negativeTotal.studiedProgress, 0)
+
+var sortBook = Book(title: "S", fileName: "s.pdf", path: "/tmp/s.pdf", totalPages: 20)
+sortBook.bookmarks = [BookmarkItem(page: 9, label: "nove"),
+                      BookmarkItem(page: 2, label: "dois A"),
+                      BookmarkItem(page: 2, label: "dois B"),
+                      BookmarkItem(page: 5, label: "cinco")]
+sortBook.notes = [PageNote(page: 8, text: "oito"),
+                  PageNote(page: 1, text: "um A"),
+                  PageNote(page: 1, text: "um B")]
+StudyLogic.clampBook(&sortBook)
+checkEqual("marcadores ordenados e dedupe mantém o primeiro",
+           sortBook.bookmarks.map(\.label), ["dois A", "cinco", "nove"])
+checkEqual("notas ordenadas e dedupe mantém a primeira",
+           sortBook.notes.map(\.text), ["um A", "oito"])
+
+let settingsInRange = AppSettings(dailyPageGoal: 200, dailyMinuteGoal: 600,
+                                  focusMinutes: 120, breakMinutes: 60)
+checkEqual("settings no teto exato não mudam",
+           StudyLogic.sanitizedSettings(settingsInRange), settingsInRange)
+let settingsFloor = AppSettings(dailyPageGoal: 1, dailyMinuteGoal: 5,
+                                focusMinutes: 5, breakMinutes: 1)
+checkEqual("settings no piso exato não mudam",
+           StudyLogic.sanitizedSettings(settingsFloor), settingsFloor)
+checkEqual("settings absurdas dos dois lados", StudyLogic.sanitizedSettings(
+    AppSettings(dailyPageGoal: Int.max, dailyMinuteGoal: Int.min,
+                focusMinutes: -25, breakMinutes: 10_000)),
+    AppSettings(dailyPageGoal: 200, dailyMinuteGoal: 5,
+                focusMinutes: 5, breakMinutes: 60))
+
+checkClose("ease +infinito vira padrão",
+           StudyLogic.sanitizedFlashcard(
+             Flashcard(front: "f", back: "b", easeFactor: .infinity)).easeFactor, 2.5)
+checkClose("ease -infinito vira padrão",
+           StudyLogic.sanitizedFlashcard(
+             Flashcard(front: "f", back: "b", easeFactor: -.infinity)).easeFactor, 2.5)
+checkEqual("página gigante do cartão é preservada",
+           StudyLogic.sanitizedFlashcard(
+             Flashcard(front: "f", back: "b", page: 999_999)).page, 999_999)
+let visitedOrder = StudyLogic.sanitized(LibraryData(activity: [
+    "2026-12-16": DayActivity(visited: ["b", "a", "b", "c", "a"])
+]))
+checkEqual("visited dedupe preserva ordem da primeira vez",
+           visitedOrder.activity["2026-12-16"]?.visited, ["b", "a", "c"])
+
+// MARK: - Ampliação: Pomodoro
+
+checkEqual("fase foco vai para pausa", PomodoroPhase.focus.next, .breakTime)
+checkEqual("fase pausa volta para foco", PomodoroPhase.breakTime.next, .focus)
+checkEqual("rótulo fase foco", PomodoroPhase.focus.label, "Foco")
+checkEqual("rótulo fase pausa", PomodoroPhase.breakTime.label, "Pausa")
+checkEqual("duração da fase de foco",
+           StudyLogic.pomodoroPhaseSeconds(phase: .focus, focusMinutes: 25,
+                                           breakMinutes: 5), 1500)
+checkEqual("duração da fase de pausa",
+           StudyLogic.pomodoroPhaseSeconds(phase: .breakTime, focusMinutes: 25,
+                                           breakMinutes: 5), 300)
+checkEqual("duração de fase com minutos zerados tem mínimo",
+           StudyLogic.pomodoroPhaseSeconds(phase: .focus, focusMinutes: 0,
+                                           breakMinutes: 0), 60)
+checkEqual("duração de fase negativa tem mínimo",
+           StudyLogic.pomodoroPhaseSeconds(phase: .breakTime, focusMinutes: -1,
+                                           breakMinutes: -5), 60)
+checkEqual("crédito 59s decorridos ainda é 0",
+           StudyLogic.pomodoroElapsedCredit(sessionMinutes: 25,
+                                            remainingSeconds: 25 * 60 - 59), 0)
+checkEqual("crédito 60s decorridos é 1",
+           StudyLogic.pomodoroElapsedCredit(sessionMinutes: 25,
+                                            remainingSeconds: 25 * 60 - 60), 1)
+checkEqual("crédito 119s decorridos é 1",
+           StudyLogic.pomodoroElapsedCredit(sessionMinutes: 25,
+                                            remainingSeconds: 25 * 60 - 119), 1)
+checkEqual("crédito restante negativo não passa da sessão",
+           StudyLogic.pomodoroElapsedCredit(sessionMinutes: 25,
+                                            remainingSeconds: -600), 25)
+checkEqual("crédito restante maior que a sessão é 0",
+           StudyLogic.pomodoroElapsedCredit(sessionMinutes: 25,
+                                            remainingSeconds: 999_999), 0)
+checkEqual("crédito sessão zero é 0",
+           StudyLogic.pomodoroElapsedCredit(sessionMinutes: 0,
+                                            remainingSeconds: 0), 0)
+checkEqual("crédito sessão negativa é 0",
+           StudyLogic.pomodoroElapsedCredit(sessionMinutes: -25,
+                                            remainingSeconds: -100), 0)
+check("crédito sessão gigante não estoura",
+      StudyLogic.pomodoroElapsedCredit(sessionMinutes: Int.max,
+                                       remainingSeconds: 0) > 0)
+check("configure rodando com tempo cheio preserva",
+      !StudyLogic.pomodoroShouldResetOnConfigure(isRunning: true,
+                                                 remainingSeconds: 300,
+                                                 oldFullSeconds: 300))
+check("configure parado no meio preserva",
+      !StudyLogic.pomodoroShouldResetOnConfigure(isRunning: false,
+                                                 remainingSeconds: 299,
+                                                 oldFullSeconds: 300))
+
+// MARK: - Ampliação: normalização de texto
+
+checkEqual("normaliza hifenização com CRLF",
+           StudyLogic.normalizeSelectedText("infor-\r\nmação"),
+           "informação")
+checkEqual("normaliza várias hifenizações",
+           StudyLogic.normalizeSelectedText("progra-\nmação fun-\ncional"),
+           "programação funcional")
+checkEqual("normaliza preservando acentos",
+           StudyLogic.normalizeSelectedText("função\nquadrática é\nútil"),
+           "função quadrática é útil")
+checkEqual("normaliza tabs e espaços múltiplos",
+           StudyLogic.normalizeSelectedText("um\t\tdois    três"),
+           "um dois três")
+checkEqual("não junta hífen antes de número",
+           StudyLogic.normalizeSelectedText("capítulo-\n3"),
+           "capítulo- 3")
+checkEqual("hífen no fim sem quebra fica",
+           StudyLogic.normalizeSelectedText("bem- vindo"),
+           "bem- vindo")
+checkEqual("normaliza só espaços e quebras",
+           StudyLogic.normalizeSelectedText("   \n\n\t  "), "")
+checkEqual("normaliza pontuação preservada",
+           StudyLogic.normalizeSelectedText("Olá, mundo!\nTudo bem?"),
+           "Olá, mundo! Tudo bem?")
+checkEqual("normaliza palavra única com bordas",
+           StudyLogic.normalizeSelectedText("\n  Rust  \n"), "Rust")
+
+// MARK: - Ampliação: busca e ordenação da biblioteca
+
+func libraryBook(_ title: String, file: String, total: Int,
+                 studied: [Int] = []) -> Book {
+    var book = Book(title: title, fileName: file, path: "/tmp/\(file)",
+                    totalPages: total)
+    book.studiedPages = studied
+    return book
+}
+let library = [
+    libraryBook("Cibersegurança", file: "ciber.pdf", total: 100,
+                studied: Array(0..<30)),
+    libraryBook("Kotlin + Android", file: "kotlin.pdf", total: 100,
+                studied: Array(0..<80)),
+    libraryBook("Álgebra Linear", file: "algebra.pdf", total: 100,
+                studied: Array(0..<80)),
+    libraryBook("Rust Completo", file: "rust.pdf", total: 100,
+                studied: Array(0..<10)),
+]
+func visibleTitles(_ query: String, _ sort: LibrarySortOrder) -> [String] {
+    StudyLogic.visibleBooks(library, query: query, sort: sort).map(\.title)
+}
+checkEqual("busca vazia mostra todos na ordem recebida",
+           visibleTitles("", .recent),
+           ["Cibersegurança", "Kotlin + Android", "Álgebra Linear", "Rust Completo"])
+checkEqual("busca só espaços mostra todos",
+           visibleTitles("   ", .recent).count, 4)
+checkEqual("busca sem acento acha título com acento",
+           visibleTitles("ciberseguranca", .recent), ["Cibersegurança"])
+checkEqual("busca com acento e maiúscula",
+           visibleTitles("ÁLGEBRA", .recent), ["Álgebra Linear"])
+checkEqual("busca pelo nome do arquivo",
+           visibleTitles("rust.pdf", .recent), ["Rust Completo"])
+checkEqual("busca parcial no meio do título",
+           visibleTitles("android", .recent), ["Kotlin + Android"])
+checkEqual("busca sem resultado",
+           visibleTitles("python", .recent), [])
+checkEqual("ordenação por título ignora acento na ordem",
+           visibleTitles("", .title),
+           ["Álgebra Linear", "Cibersegurança", "Kotlin + Android", "Rust Completo"])
+checkEqual("ordenação por progresso com desempate por título",
+           visibleTitles("", .progress),
+           ["Álgebra Linear", "Kotlin + Android", "Cibersegurança", "Rust Completo"])
+checkEqual("busca combinada com ordenação por progresso",
+           visibleTitles("a", .progress),
+           ["Álgebra Linear", "Kotlin + Android", "Cibersegurança"])
+checkEqual("biblioteca vazia busca vazia",
+           StudyLogic.visibleBooks([], query: "x", sort: .title).count, 0)
+let sameTitle = [libraryBook("Igual", file: "a.pdf", total: 10),
+                 libraryBook("Igual", file: "b.pdf", total: 10),
+                 libraryBook("Igual", file: "c.pdf", total: 10)]
+checkEqual("ordenação por título é estável em empate",
+           StudyLogic.visibleBooks(sameTitle, query: "", sort: .title)
+               .map(\.fileName),
+           ["a.pdf", "b.pdf", "c.pdf"])
+
+// MARK: - Ampliação: round-trip grande sintético
+
+let bigStart = Date()
+var bigBooks: [Book] = []
+for index in 0..<50 {
+    var book = Book(title: "Curso \(index)", fileName: "curso-\(index).pdf",
+                    path: "/tmp/curso-\(index).pdf", totalPages: 100 + index)
+    book.lastPage = index
+    book.furthestPage = index + 1
+    book.studiedPages = Array(0..<index)
+    book.exercisesDone = index * 2
+    book.bookmarks = [BookmarkItem(page: index, label: "Página \(index + 1)")]
+    book.notes = [PageNote(page: index, text: "nota \(index)")]
+    book.addedAt = date(2026, 1, 1)
+    bigBooks.append(book)
+}
+var bigCards: [Flashcard] = []
+for index in 0..<500 {
+    bigCards.append(Flashcard(bookID: bigBooks[index % 50].id,
+                              front: "Pergunta \(index)?",
+                              back: "Resposta \(index).",
+                              page: index % 100,
+                              createdAt: date(2026, 1, 1),
+                              dueDate: date(2026, 12, 16),
+                              intervalDays: index % 90,
+                              easeFactor: 1.3 + Double(index % 17) / 10,
+                              repetitions: index % 12,
+                              lapses: index % 4))
+}
+var bigActivity: [String: DayActivity] = [:]
+for offset in 0..<365 {
+    let day = utcCalendar.date(byAdding: .day, value: -offset, to: today)!
+    bigActivity[DayKey.string(for: day, calendar: utcCalendar)] =
+        DayActivity(pages: offset % 20, minutes: offset % 60,
+                    reviews: offset % 15, visited: ["livro:\(offset)"])
+}
+let bigLibrary = LibraryData(books: bigBooks, flashcards: bigCards,
+                             activity: bigActivity,
+                             settings: AppSettings(dailyPageGoal: 20,
+                                                   dailyMinuteGoal: 60,
+                                                   focusMinutes: 50,
+                                                   breakMinutes: 10))
+do {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.sortedKeys]
+    let raw = try encoder.encode(bigLibrary)
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let restored = try decoder.decode(LibraryData.self, from: raw)
+    checkEqual("round-trip grande: livros", restored.books.count, 50)
+    checkEqual("round-trip grande: flashcards", restored.flashcards.count, 500)
+    checkEqual("round-trip grande: dias de atividade",
+               restored.activity.count, 365)
+    checkEqual("round-trip grande: soma de páginas estudadas",
+               restored.books.reduce(0) { $0 + $1.studiedPages.count },
+               bigBooks.reduce(0) { $0 + $1.studiedPages.count })
+    checkEqual("round-trip grande: soma de lapsos",
+               restored.flashcards.reduce(0) { $0 + $1.lapses },
+               bigCards.reduce(0) { $0 + $1.lapses })
+    checkEqual("round-trip grande: último livro",
+               restored.books.last?.title, "Curso 49")
+    checkEqual("round-trip grande: última nota",
+               restored.books.last?.notes.first?.text, "nota 49")
+    checkEqual("round-trip grande: re-encode idêntico",
+               try encoder.encode(restored), raw)
+    let cleaned = StudyLogic.sanitized(restored)
+    checkEqual("round-trip grande: sanitização não perde livros",
+               cleaned.books.count, 50)
+    checkEqual("round-trip grande: sanitização não perde cartões",
+               cleaned.flashcards.count, 500)
+    check("round-trip grande: JSON tem tamanho razoável", raw.count > 100_000)
+} catch {
+    check("round-trip grande (\(error))", false)
+}
+check("round-trip grande: tempo razoável (< 5s)",
+      Date().timeIntervalSince(bigStart) < 5)
 
 print("")
 print("\(checks - failures)/\(checks) verificações passaram")

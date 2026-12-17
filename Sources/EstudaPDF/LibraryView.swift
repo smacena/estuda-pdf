@@ -1,15 +1,6 @@
 import SwiftUI
 import AppKit
 
-/// Ordenações da grade de livros (só apresentação; nada é gravado).
-private enum LibrarySort: String, CaseIterable, Identifiable {
-    case recent = "Recentes"
-    case progress = "Progresso"
-    case title = "Título"
-
-    var id: String { rawValue }
-}
-
 struct LibraryView: View {
     @EnvironmentObject var store: LibraryStore
     let onOpen: (UUID) -> Void
@@ -17,7 +8,7 @@ struct LibraryView: View {
 
     @State private var bookToRemove: Book?
     @State private var searchText = ""
-    @State private var sort: LibrarySort = .recent
+    @State private var sort: LibrarySortOrder = .recent
 
     var body: some View {
         ScrollView {
@@ -55,33 +46,8 @@ struct LibraryView: View {
     // MARK: - Busca e ordenação (locais, sem mudar o modelo)
 
     private var visibleBooks: [Book] {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        let filtered: [Book]
-        if query.isEmpty {
-            filtered = store.books
-        } else {
-            let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-            filtered = store.books.filter {
-                $0.title.range(of: query, options: options) != nil
-                    || $0.fileName.range(of: query, options: options) != nil
-            }
-        }
-        switch sort {
-        case .recent:
-            // store.books já vem ordenado por abertura/adição mais recente.
-            return filtered
-        case .progress:
-            return filtered.sorted {
-                if $0.studiedProgress != $1.studiedProgress {
-                    return $0.studiedProgress > $1.studiedProgress
-                }
-                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
-        case .title:
-            return filtered.sorted {
-                $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
-            }
-        }
+        // Busca/ordenação são lógica pura em StudyLogic (testável sem UI).
+        StudyLogic.visibleBooks(store.books, query: searchText, sort: sort)
     }
 
     // MARK: - Cabeçalho
@@ -110,6 +76,7 @@ struct LibraryView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Limpar busca")
                 }
             }
             .padding(.horizontal, 10)
@@ -119,7 +86,7 @@ struct LibraryView: View {
                 .stroke(Color.secondary.opacity(0.2), lineWidth: 1))
 
             Picker("Ordenar", selection: $sort) {
-                ForEach(LibrarySort.allCases) { option in
+                ForEach(LibrarySortOrder.allCases) { option in
                     Text(option.rawValue).tag(option)
                 }
             }

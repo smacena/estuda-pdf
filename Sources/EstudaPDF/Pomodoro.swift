@@ -2,17 +2,8 @@ import SwiftUI
 import AppKit
 
 final class PomodoroModel: ObservableObject {
-    enum Phase {
-        case focus
-        case breakTime
-
-        var label: String {
-            switch self {
-            case .focus: return "Foco"
-            case .breakTime: return "Pausa"
-            }
-        }
-    }
+    /// Fase definida em StudyLogic (decisão pura, testável sem UI).
+    typealias Phase = PomodoroPhase
 
     @Published var phase: Phase = .focus
     @Published var remainingSeconds: Int = 25 * 60
@@ -35,7 +26,9 @@ final class PomodoroModel: ObservableObject {
 
     /// Duração total da fase atual, para a barra de progresso do cartão.
     var phaseTotalSeconds: Int {
-        max(1, (phase == .focus ? focusMinutes : breakMinutes) * 60)
+        StudyLogic.pomodoroPhaseSeconds(phase: phase,
+                                        focusMinutes: focusMinutes,
+                                        breakMinutes: breakMinutes)
     }
 
     var formattedTime: String {
@@ -195,6 +188,7 @@ struct PomodoroView: View {
                     Image(systemName: "forward.fill")
                 }
                 .help("Pular para a próxima fase")
+                .accessibilityLabel("Pular para a próxima fase")
 
                 Button {
                     pomodoro.reset()
@@ -202,6 +196,7 @@ struct PomodoroView: View {
                     Image(systemName: "arrow.counterclockwise")
                 }
                 .help("Reiniciar")
+                .accessibilityLabel("Reiniciar Pomodoro")
 
                 Button {
                     pomodoro.toggle()
@@ -210,12 +205,13 @@ struct PomodoroView: View {
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 40, height: 40)
-                        .background(Theme.orange, in: Circle())
+                        .background(Theme.orangeDark, in: Circle())
                         .shadow(color: Theme.orange.opacity(0.45),
                                 radius: 5, x: 0, y: 2)
                 }
                 .buttonStyle(.plain)
                 .help(pomodoro.isRunning ? "Pausar" : "Iniciar")
+                .accessibilityLabel(pomodoro.isRunning ? "Pausar Pomodoro" : "Iniciar Pomodoro")
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)

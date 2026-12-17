@@ -37,31 +37,48 @@ enum SpacedRepetition {
     static let minimumEaseFactor = 1.3
     static let maximumEaseFactor = 3.0
     static let defaultEaseFactor = 2.5
+    /// Teto de intervalo (10 anos), o mesmo da sanitização ao carregar:
+    /// cartão corrompido não pode gerar vencimento absurdo nem overflow.
+    static let maximumIntervalDays = 3650
+
+    private static func clampedEase(_ ease: Double) -> Double {
+        ease.isFinite ? min(maximumEaseFactor, max(minimumEaseFactor, ease))
+                      : defaultEaseFactor
+    }
+
+    private static func clampedInterval(_ days: Int) -> Int {
+        min(maximumIntervalDays, max(0, days))
+    }
 
     /// Intervalo (em dias) que cada nota produziria, sem alterar o cartão.
     /// Zero significa "de novo nesta sessão".
     static func previewIntervalDays(card: Flashcard, grade: ReviewGrade) -> Int {
+        // Entradas saneadas: cartão vindo do disco sem passar pela
+        // sanitização não pode quebrar as invariantes do agendador.
+        let repetitions = max(0, card.repetitions)
+        let interval = clampedInterval(card.intervalDays)
+        let ease = clampedEase(card.easeFactor)
         switch grade {
         case .again:
             return 0
         case .hard:
-            if card.repetitions == 0 { return 1 }
-            return max(1, Int((Double(max(1, card.intervalDays)) * 1.2).rounded()))
+            if repetitions == 0 { return 1 }
+            return clampedInterval(max(interval + 1, Int((Double(max(1, interval)) * 1.2).rounded())))
         case .good:
-            switch card.repetitions {
+            switch repetitions {
             case 0: return 1
             case 1: return 3
             default:
-                return max(card.intervalDays + 1,
-                           Int((Double(max(1, card.intervalDays)) * card.easeFactor).rounded()))
+                return clampedInterval(max(interval + 1,
+                                           Int((Double(max(1, interval)) * ease).rounded())))
             }
         case .easy:
-            switch card.repetitions {
+            switch repetitions {
             case 0: return 4
             case 1: return 7
             default:
-                return max(card.intervalDays + 1,
-                           Int((Double(max(1, card.intervalDays)) * card.easeFactor * 1.3).rounded()))
+                return clampedInterval(max(interval + 1,
+                                           Int((Double(max(1, interval)) * ease * 1.3).rounded())))
             }
         }
     }
@@ -74,28 +91,31 @@ enum SpacedRepetition {
         var result = card
         let interval = previewIntervalDays(card: card, grade: grade)
 
+        let ease = clampedEase(card.easeFactor)
+        let repetitions = min(100_000, max(0, card.repetitions))
+        result.lapses = min(100_000, max(0, card.lapses))
         switch grade {
         case .again:
-            if card.repetitions > 0 || card.intervalDays > 0 {
-                result.lapses += 1
+            if repetitions > 0 || card.intervalDays > 0 {
+                result.lapses = min(100_000, result.lapses + 1)
             }
             result.repetitions = 0
-            result.easeFactor = max(minimumEaseFactor, card.easeFactor - 0.20)
+            result.easeFactor = max(minimumEaseFactor, ease - 0.20)
             result.intervalDays = 0
             result.dueDate = now
         case .hard:
-            result.repetitions = card.repetitions + 1
-            result.easeFactor = max(minimumEaseFactor, card.easeFactor - 0.15)
+            result.repetitions = min(100_000, repetitions + 1)
+            result.easeFactor = max(minimumEaseFactor, ease - 0.15)
             result.intervalDays = interval
             result.dueDate = dueDate(intervalDays: interval, now: now, calendar: calendar)
         case .good:
-            result.repetitions = card.repetitions + 1
-            result.easeFactor = min(maximumEaseFactor, max(minimumEaseFactor, card.easeFactor))
+            result.repetitions = min(100_000, repetitions + 1)
+            result.easeFactor = ease
             result.intervalDays = interval
             result.dueDate = dueDate(intervalDays: interval, now: now, calendar: calendar)
         case .easy:
-            result.repetitions = card.repetitions + 1
-            result.easeFactor = min(maximumEaseFactor, card.easeFactor + 0.15)
+            result.repetitions = min(100_000, repetitions + 1)
+            result.easeFactor = min(maximumEaseFactor, ease + 0.15)
             result.intervalDays = interval
             result.dueDate = dueDate(intervalDays: interval, now: now, calendar: calendar)
         }
@@ -106,7 +126,7 @@ enum SpacedRepetition {
     /// aparece na fila ao abrir o app de manhã, sem depender da hora da revisão.
     static func dueDate(intervalDays: Int, now: Date, calendar: Calendar = .current) -> Date {
         let start = calendar.startOfDay(for: now)
-        return calendar.date(byAdding: .day, value: max(0, intervalDays), to: start) ?? start
+        return calendar.date(byAdding: .day, value: clampedInterval(intervalDays), to: start) ?? start
     }
 
     /// Cartão está vencido se vence até o fim do dia de hoje.
@@ -131,7 +151,7 @@ enum SpacedRepetition {
 
     /// Rótulo curto do próximo intervalo para os botões de nota.
     static func intervalLabel(days: Int) -> String {
-        switch days {
+        switch max(0, days) {
         case 0: return "agora"
         case 1: return "1 dia"
         default: return "\(days) dias"

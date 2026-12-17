@@ -126,7 +126,7 @@ struct ContentView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
-                                .background(Theme.orange, in: Capsule())
+                                .background(Theme.orangeDark, in: Capsule())
                         }
                     }
                     .tag(SidebarSelection.flashcards)
@@ -195,6 +195,7 @@ struct ContentView: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(.secondary)
                     .help("Ajustes: metas e Pomodoro")
+                    .accessibilityLabel("Ajustes")
                 }
 
                 PomodoroView()

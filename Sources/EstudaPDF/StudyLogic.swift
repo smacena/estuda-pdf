@@ -5,6 +5,36 @@ import Foundation
 /// Este arquivo é compilado também pela suíte em `Testes/` no Linux. Por isso
 /// ele só pode depender de Foundation e dos modelos em `Models.swift`: nada de
 /// duplicar a lógica no teste, o app e o teste chamam exatamente estas funções.
+/// Ordenações da grade de livros (só apresentação; nada é gravado).
+enum LibrarySortOrder: String, CaseIterable, Identifiable {
+    case recent = "Recentes"
+    case progress = "Progresso"
+    case title = "Título"
+
+    var id: String { rawValue }
+}
+
+/// Fase do Pomodoro. O timer e o som ficam no modelo; a transição e a
+/// duração de cada fase são decisões puras testáveis aqui.
+enum PomodoroPhase {
+    case focus
+    case breakTime
+
+    var label: String {
+        switch self {
+        case .focus: return "Foco"
+        case .breakTime: return "Pausa"
+        }
+    }
+
+    var next: PomodoroPhase {
+        switch self {
+        case .focus: return .breakTime
+        case .breakTime: return .focus
+        }
+    }
+}
+
 enum StudyLogic {
     // MARK: - Progresso e páginas
 
@@ -151,12 +181,58 @@ enum StudyLogic {
         return activity.filter { $0.key >= cutoffKey }
     }
 
+    // MARK: - Busca e ordenação da biblioteca
+
+    /// Filtra por título/nome do arquivo (sem diferenciar maiúsculas nem
+    /// acentos) e ordena a grade. "Recentes" preserva a ordem recebida,
+    /// que o store já mantém por abertura/adição mais recente.
+    static func visibleBooks(_ books: [Book],
+                             query rawQuery: String,
+                             sort: LibrarySortOrder) -> [Book] {
+        let query = rawQuery.trimmingCharacters(in: .whitespaces)
+        let filtered: [Book]
+        if query.isEmpty {
+            filtered = books
+        } else {
+            let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+            filtered = books.filter {
+                $0.title.range(of: query, options: options) != nil
+                    || $0.fileName.range(of: query, options: options) != nil
+            }
+        }
+        switch sort {
+        case .recent:
+            return filtered
+        case .progress:
+            return filtered.sorted {
+                if $0.studiedProgress != $1.studiedProgress {
+                    return $0.studiedProgress > $1.studiedProgress
+                }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        case .title:
+            return filtered.sorted {
+                $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        }
+    }
+
     // MARK: - Pomodoro (decisões puras; timer e som ficam no modelo)
 
+    /// Duração total de uma fase, em segundos (mínimo de 1 minuto por fase).
+    static func pomodoroPhaseSeconds(phase: PomodoroPhase,
+                                     focusMinutes: Int,
+                                     breakMinutes: Int) -> Int {
+        max(1, phase == .focus ? focusMinutes : breakMinutes) * 60
+    }
+
     /// Minutos inteiros já estudados numa fase de foco interrompida.
+    /// Entradas fora do intervalo (restante negativo ou maior que a sessão,
+    /// sessão absurda vinda de ajustes corrompidos) são limitadas à sessão.
     static func pomodoroElapsedCredit(sessionMinutes: Int, remainingSeconds: Int) -> Int {
-        let elapsedSeconds = sessionMinutes * 60 - remainingSeconds
-        return max(0, elapsedSeconds / 60)
+        let session = min(max(0, sessionMinutes), 1_000_000)
+        let remaining = min(max(0, remainingSeconds), session * 60)
+        return (session * 60 - remaining) / 60
     }
 
     /// Ao salvar ajustes, só reinicia o relógio se a fase ainda não começou;

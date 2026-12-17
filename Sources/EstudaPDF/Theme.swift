@@ -9,6 +9,8 @@ enum Theme {
     static let orange = Color(red: 0.96, green: 0.44, blue: 0.07)
     /// Âmbar para o fim do gradiente das barras de progresso.
     static let amber = Color(red: 1.0, green: 0.62, blue: 0.16)
+    /// Laranja mais escuro para fundos com texto branco pequeno (contraste).
+    static let orangeDark = Color(red: 0.80, green: 0.31, blue: 0.02)
 
     static var orangeGradient: LinearGradient {
         LinearGradient(colors: [amber, orange],

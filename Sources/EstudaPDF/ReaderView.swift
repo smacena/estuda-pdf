@@ -233,6 +233,7 @@ struct ReaderView: View {
                 }
                 .keyboardShortcut("b", modifiers: .command)
                 .help("Adicionar marcador nesta página (⌘B)")
+                .accessibilityLabel("Adicionar marcador nesta página")
 
                 Button {
                     showInspector.toggle()
@@ -240,6 +241,7 @@ struct ReaderView: View {
                     Image(systemName: "sidebar.right")
                 }
                 .help("Mostrar/ocultar painel lateral")
+                .accessibilityLabel("Mostrar ou ocultar painel lateral")
             }
 
             HStack(spacing: 8) {
@@ -249,6 +251,7 @@ struct ReaderView: View {
                     Image(systemName: "chevron.left")
                 }
                 .disabled(currentPage <= 0)
+                .accessibilityLabel("Página anterior")
 
                 TextField("Página", text: $pageInput)
                     .frame(width: 52)
@@ -273,6 +276,7 @@ struct ReaderView: View {
                     Image(systemName: "chevron.right")
                 }
                 .disabled(currentPage >= book.totalPages - 1)
+                .accessibilityLabel("Próxima página")
 
                 Divider().frame(height: 18)
 
@@ -282,6 +286,7 @@ struct ReaderView: View {
                     Image(systemName: "minus.magnifyingglass")
                 }
                 .keyboardShortcut("-", modifiers: .command)
+                .accessibilityLabel("Diminuir zoom")
 
                 Button("Ajustar") {
                     controller.zoomToFit()
@@ -293,6 +298,7 @@ struct ReaderView: View {
                     Image(systemName: "plus.magnifyingglass")
                 }
                 .keyboardShortcut("=", modifiers: .command)
+                .accessibilityLabel("Aumentar zoom")
 
                 Spacer()
 
@@ -316,11 +322,13 @@ struct ReaderView: View {
                         } label: {
                             Image(systemName: "chevron.up")
                         }
+                        .accessibilityLabel("Resultado anterior da busca")
                         Button {
                             controller.nextSearchResult()
                         } label: {
                             Image(systemName: "chevron.down")
                         }
+                        .accessibilityLabel("Próximo resultado da busca")
                     }
 
                     if !searchText.isEmpty {
@@ -331,6 +339,7 @@ struct ReaderView: View {
                             Image(systemName: "xmark.circle.fill")
                         }
                         .buttonStyle(.borderless)
+                        .accessibilityLabel("Limpar busca no PDF")
                     }
                 }
             }
@@ -452,6 +461,7 @@ struct ReaderView: View {
                             }
                             .buttonStyle(.borderless)
                             .help("Excluir marcador")
+                            .accessibilityLabel("Excluir marcador")
                         }
                     }
                 }

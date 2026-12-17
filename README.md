@@ -28,9 +28,22 @@ Tudo funciona offline. Nenhum dado sai do seu Mac.
 ## Requisitos
 
 - Mac com Apple Silicon ou Intel, macOS 13 ou mais novo
-- Xcode 15 ou mais novo (grátis na App Store; exige macOS 13.5 ou mais novo) — só para compilar; depois o app roda sozinho
+- Xcode 15 ou mais novo (grátis na App Store; exige macOS 13.5 ou mais novo) — só para compilar você mesmo; baixando o app pronto (abaixo), não precisa
 
-## Como gerar o app (recomendado)
+## Baixar o app pronto (recomendado, sem compilar)
+
+O app já vem compilado pelo GitHub Actions a cada atualização:
+
+1. Abra o repositório **https://github.com/smacena/estuda-pdf** e clique na aba **Actions**
+2. Clique na execução mais recente com o ✓ verde (**Build EstudaPDF (macOS)**)
+3. No fim da página, em **Artifacts**, baixe o **EstudaPDF-macOS**
+4. Descompacte o arquivo baixado — dentro dele está o **EstudaPDF.app**
+5. Arraste o **EstudaPDF.app** para a pasta **Aplicativos**
+6. Na primeira abertura, o macOS pode bloquear por ser um app não notarizado:
+   clique com o **botão direito** no EstudaPDF.app → **Abrir** → **Abrir**.
+   Só precisa fazer isso uma vez; depois ele abre normalmente
+
+## Compilar você mesmo
 
 1. Descompacte o projeto; vai surgir a pasta **EstudaPDF**
 2. Abra o **Terminal** (`⌘ + Espaço`, digite `Terminal`, Enter), digite `cd ` (com
@@ -137,8 +150,9 @@ Sources/EstudaPDF/
   StudyLogic.swift             regras puras (streak, metas, clamps) — testáveis
   SpacedRepetition.swift       agendador de revisão espaçada — testável
   FlashcardsView.swift         sessão de revisão e lista de cartões
+  Theme.swift                  identidade visual (laranja, cartões, barras)
 Testes/
-  main.swift                   suíte de testes de lógica (107 verificações)
+  main.swift                   suíte de testes de lógica (309 verificações)
   run-tests.sh                 roda parse + testes + checagens do script
 ```
 
@@ -152,7 +166,16 @@ toolchain Swift instalada:
 ./Testes/run-tests.sh
 ```
 
-Ela confere a sintaxe de todos os arquivos Swift, compila e executa os testes
-de lógica (107 verificações) e valida o `criar-app.sh` (bash -n, shellcheck se
-houver, argumentos inválidos). O que ela **não** substitui é compilar o app
-inteiro no Xcode/macOS: SwiftUI e PDFKit só existem no Mac.
+Ela confere a sintaxe de todos os arquivos Swift, faz typecheck da lógica
+pura com warnings como erros, compila e executa os testes de lógica
+(**309 verificações**, em `-Onone` e em `-O`) e valida os scripts
+(`bash -n`, shellcheck se houver, argumentos inválidos do `criar-app.sh`).
+A cobertura inclui: sequências longas e invariantes do agendador de revisão
+espaçada, decode tolerante com JSON truncado/tipos errados/números extremos,
+streak e poda de atividade nas bordas (virada de ano, ano bissexto, fusos
+extremos), progresso e clamps, decisões do Pomodoro, normalização do texto
+selecionado, busca/ordenação da biblioteca e round-trip de uma biblioteca
+grande sintética (50 livros, 500 flashcards, 365 dias de atividade).
+O que ela **não** substitui é compilar o app inteiro no Xcode/macOS:
+SwiftUI e PDFKit só existem no Mac — essa confirmação é o build no
+GitHub Actions.
