@@ -25,6 +25,8 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
     @Published var isSearching = false
     /// True quando a busca parou no teto de resultados.
     @Published var searchTruncated = false
+    /// True depois de uma busca concluída (distingue "não achou" de "não buscou").
+    @Published var hasSearched = false
 
     /// Último texto selecionado no PDF (normalizado) e a página dele.
     /// Guardado porque clicar num botão SwiftUI pode limpar a seleção viva.
@@ -74,6 +76,7 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
         searchIndex = 0
         isSearching = false
         searchTruncated = false
+        hasSearched = false
         pdfView?.highlightedSelections = nil
     }
 
@@ -199,6 +202,7 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
         searchCount = 0
         searchIndex = 0
         searchTruncated = false
+        hasSearched = false
         searchCancelling = false
         searchActive = true
         document.delegate = self
@@ -251,6 +255,7 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
 
     private func finishSearchUI() {
         isSearching = false
+        hasSearched = true
         searchCount = searchSelections.count
         if searchIndex >= searchSelections.count {
             searchIndex = 0
@@ -284,6 +289,7 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
         searchIndex = 0
         isSearching = false
         searchTruncated = false
+        hasSearched = false
         pdfView?.highlightedSelections = nil
     }
 }

@@ -1,4 +1,8 @@
 .build/
 EstudaPDF.app/
+EstudaPDF-macOS.zip
 .DS_Store
 *.xcuserstate
+.swiftpm/
+xcuserdata/
+DerivedData/

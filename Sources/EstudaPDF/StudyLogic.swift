@@ -120,9 +120,19 @@ enum StudyLogic {
         }
         result.settings = sanitizedSettings(data.settings)
         var seenCardIDs = Set<UUID>()
+        let bookIDs = Set(result.books.map(\.id))
         result.flashcards = data.flashcards
             .filter { seenCardIDs.insert($0.id).inserted }
-            .map(sanitizedFlashcard)
+            .map { card in
+                var clean = sanitizedFlashcard(card)
+                // Origem apontando para livro inexistente (JSON editado):
+                // cartão fica sem origem, visível em "Todos".
+                if let bookID = clean.bookID, !bookIDs.contains(bookID) {
+                    clean.bookID = nil
+                    clean.page = nil
+                }
+                return clean
+            }
         return result
     }
 

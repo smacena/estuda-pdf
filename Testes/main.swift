@@ -1094,6 +1094,44 @@ do {
 check("round-trip grande: tempo razoável (< 5s)",
       Date().timeIntervalSince(bigStart) < 5)
 
+
+// MARK: - Regressões da auditoria ampla
+
+// Fácil (4d) seguido de Bom não pode regredir o intervalo para 3d.
+let easyThenGoodBase = Flashcard(front: "f", back: "b", createdAt: now, dueDate: now)
+let afterEasy = SpacedRepetition.schedule(card: easyThenGoodBase, grade: .easy, now: now, calendar: utcCalendar)
+checkEqual("auditoria: Fácil inicial = 4 dias", afterEasy.intervalDays, 4)
+let afterEasyGood = SpacedRepetition.schedule(card: afterEasy, grade: .good, now: now, calendar: utcCalendar)
+check("auditoria: Bom depois de Fácil não regride (\(afterEasyGood.intervalDays)d >= 5d)",
+      afterEasyGood.intervalDays >= 5)
+// Dado inconsistente (reps=1, intervalo gigante) também não colapsa.
+let inconsistent = Flashcard(front: "f", back: "b", intervalDays: 3650, repetitions: 1)
+check("auditoria: Bom com intervalo gigante não colapsa",
+      SpacedRepetition.previewIntervalDays(card: inconsistent, grade: .good) >= 3650)
+
+// DST sem meia-noite (Santiago, 2026-09-06): vencimento não adianta um dia.
+var santiago = Calendar(identifier: .gregorian)
+santiago.timeZone = TimeZone(identifier: "America/Santiago")!
+let sep5 = santiago.date(from: DateComponents(year: 2026, month: 9, day: 5, hour: 12))!
+let dueSep6 = SpacedRepetition.dueDate(intervalDays: 1, now: sep5, calendar: santiago)
+let dueSep6Day = santiago.dateComponents([.day, .hour], from: dueSep6)
+checkEqual("auditoria: due em DST cai no dia 6", dueSep6Day.day ?? -1, 6)
+let cardDueSep6 = Flashcard(front: "f", back: "b", createdAt: sep5, dueDate: dueSep6)
+check("auditoria: cartão de amanhã não vence hoje (DST)",
+      !SpacedRepetition.isDue(cardDueSep6, now: sep5, calendar: santiago))
+let sep6Morning = santiago.date(from: DateComponents(year: 2026, month: 9, day: 6, hour: 9))!
+check("auditoria: cartão vence no dia certo (DST)",
+      SpacedRepetition.isDue(cardDueSep6, now: sep6Morning, calendar: santiago))
+
+// Flashcard com bookID órfão perde a origem na sanitização, sem sumir.
+let orphanData = LibraryData(flashcards: [
+    Flashcard(bookID: UUID(), front: "f", back: "b", page: 3)
+])
+let orphanClean = StudyLogic.sanitized(orphanData)
+checkEqual("auditoria: cartão órfão é mantido", orphanClean.flashcards.count, 1)
+check("auditoria: cartão órfão perde origem e página",
+      orphanClean.flashcards.first?.bookID == nil && orphanClean.flashcards.first?.page == nil)
+
 print("")
 print("\(checks - failures)/\(checks) verificações passaram")
 if failures > 0 {

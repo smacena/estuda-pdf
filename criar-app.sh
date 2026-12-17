@@ -61,27 +61,51 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.education</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Documento PDF</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.adobe.pdf</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>
 PLIST
 
 # Ícone: converte o icon.png para .icns usando as ferramentas do macOS.
+# Ícone é cosmético: se a conversão falhar, avisa e segue sem derrubar o build.
 if [ -f "icon.png" ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
   ICON_TMP="$(mktemp -d)"
+  trap 'rm -rf "$ICON_TMP"' EXIT
   ICONSET="$ICON_TMP/AppIcon.iconset"
   mkdir -p "$ICONSET"
-  sips -z 16 16     icon.png --out "$ICONSET/icon_16x16.png" >/dev/null
-  sips -z 32 32     icon.png --out "$ICONSET/icon_16x16@2x.png" >/dev/null
-  sips -z 32 32     icon.png --out "$ICONSET/icon_32x32.png" >/dev/null
-  sips -z 64 64     icon.png --out "$ICONSET/icon_32x32@2x.png" >/dev/null
-  sips -z 128 128   icon.png --out "$ICONSET/icon_128x128.png" >/dev/null
-  sips -z 256 256   icon.png --out "$ICONSET/icon_128x128@2x.png" >/dev/null
-  sips -z 256 256   icon.png --out "$ICONSET/icon_256x256.png" >/dev/null
-  sips -z 512 512   icon.png --out "$ICONSET/icon_256x256@2x.png" >/dev/null
-  sips -z 512 512   icon.png --out "$ICONSET/icon_512x512.png" >/dev/null
-  sips -z 1024 1024 icon.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null
-  iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+  if sips -z 16 16     icon.png --out "$ICONSET/icon_16x16.png" >/dev/null &&
+     sips -z 32 32     icon.png --out "$ICONSET/icon_16x16@2x.png" >/dev/null &&
+     sips -z 32 32     icon.png --out "$ICONSET/icon_32x32.png" >/dev/null &&
+     sips -z 64 64     icon.png --out "$ICONSET/icon_32x32@2x.png" >/dev/null &&
+     sips -z 128 128   icon.png --out "$ICONSET/icon_128x128.png" >/dev/null &&
+     sips -z 256 256   icon.png --out "$ICONSET/icon_128x128@2x.png" >/dev/null &&
+     sips -z 256 256   icon.png --out "$ICONSET/icon_256x256.png" >/dev/null &&
+     sips -z 512 512   icon.png --out "$ICONSET/icon_256x256@2x.png" >/dev/null &&
+     sips -z 512 512   icon.png --out "$ICONSET/icon_512x512.png" >/dev/null &&
+     sips -z 1024 1024 icon.png --out "$ICONSET/icon_512x512@2x.png" >/dev/null &&
+     iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"; then
+    echo "Ícone aplicado."
+  else
+    echo "Aviso: não consegui gerar o ícone; o app vai com o ícone padrão."
+  fi
   rm -rf "$ICON_TMP"
+  trap - EXIT
 fi
 
 # Assinatura local (ad-hoc), suficiente para rodar no seu próprio Mac.
@@ -96,8 +120,12 @@ echo "Pronto: $APP criado em $(pwd)"
 
 if [ "${1:-}" = "instalar" ]; then
   mkdir -p "$HOME/Applications"
+  # Copia para nome temporário e só troca no sucesso: falha no meio não
+  # deixa você sem o app que já estava instalado.
+  rm -rf "$HOME/Applications/$APP.novo"
+  cp -R "$APP" "$HOME/Applications/$APP.novo"
   rm -rf "$HOME/Applications/$APP"
-  cp -R "$APP" "$HOME/Applications/$APP"
+  mv "$HOME/Applications/$APP.novo" "$HOME/Applications/$APP"
   echo "Instalado em ~/Applications/$APP (pasta Aplicativos do seu usuário)"
   echo "Abra pelo Launchpad ou com: open ~/Applications/$APP"
 else

@@ -39,7 +39,7 @@ struct LibraryView: View {
             }
             Button("Cancelar", role: .cancel) { bookToRemove = nil }
         } message: {
-            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. O arquivo PDF continua no disco.")
+            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. Os cartões deste livro ficam sem origem. O arquivo PDF continua no disco.")
         }
     }
 
@@ -164,7 +164,7 @@ struct LibraryView: View {
     private var bookGrid: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Meus cursos")
+                Text("Meus livros")
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Text("\(store.totalStudiedPages) páginas estudadas no total")
@@ -376,7 +376,16 @@ private struct BookCard: View {
         .onHover { isHovering = $0 }
         .help("Abrir \(book.title)")
         .task(id: "\(book.id.uuidString)-\(book.path)") {
-            // Capa gerada fora da main thread para a biblioteca não travar ao abrir.
+            // Cache primeiro: rolar/voltar não regera a capa; falha também
+            // fica registrada para não tentar de novo a cada aparição.
+            if let cached = store.cachedThumbnail(id: book.id) {
+                coverImage = cached
+                return
+            }
+            if store.thumbnailFailed(id: book.id) {
+                coverImage = nil
+                return
+            }
             guard let url = store.resolveURL(for: book) else {
                 coverImage = nil
                 return
@@ -385,6 +394,7 @@ private struct BookCard: View {
                 LibraryStore.makeThumbnail(url: url)
             }.value
             if !Task.isCancelled {
+                store.storeThumbnail(image, id: book.id)
                 coverImage = image
             }
         }

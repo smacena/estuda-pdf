@@ -27,7 +27,7 @@ Tudo funciona offline. Nenhum dado sai do seu Mac.
 
 ## Requisitos
 
-- Mac com Apple Silicon ou Intel, macOS 13 ou mais novo
+- Mac com macOS 13 ou mais novo. O app pronto para baixar é para **Apple Silicon** (M1 em diante); em Mac Intel, compile você mesmo (abaixo)
 - Xcode 15 ou mais novo (grátis na App Store; exige macOS 13.5 ou mais novo) — só para compilar você mesmo; baixando o app pronto (abaixo), não precisa
 
 ## Baixar o app pronto (recomendado, sem compilar)
@@ -43,9 +43,17 @@ O app já vem compilado pelo GitHub Actions a cada atualização:
    **EstudaPDF-macOS.zip** — descompacte esse também: é dele que sai o
    **EstudaPDF.app**
 5. Arraste o **EstudaPDF.app** para a pasta **Aplicativos**
-6. Na primeira abertura, o macOS pode bloquear por ser um app não notarizado:
-   clique com o **botão direito** no EstudaPDF.app → **Abrir** → **Abrir**.
-   Só precisa fazer isso uma vez; depois ele abre normalmente
+6. Na primeira abertura, o macOS bloqueia por ser um app não notarizado.
+   No **macOS 15 ou mais novo**: tente abrir o app (vai bloquear), clique em
+   **Concluído**, depois vá em **Ajustes do Sistema → Privacidade e Segurança**,
+   role até o aviso sobre o EstudaPDF e clique em **Abrir Mesmo Assim**.
+   No macOS 14 ou anterior: clique com o **botão direito** no EstudaPDF.app →
+   **Abrir** → **Abrir**. Isso se repete a cada nova versão baixada;
+   compilando você mesmo, não acontece
+
+> O arquivo para baixar (artifact) fica disponível por 90 dias após cada
+> compilação. Se ele tiver expirado, basta compilar você mesmo ou pedir uma
+> nova compilação na aba Actions.
 
 ## Compilar você mesmo
 
@@ -127,8 +135,10 @@ o progresso. Remover um livro da biblioteca também **não apaga** o PDF do disc
 ## Problemas comuns
 
 - **`swift: command not found`** — instale o Xcode pela App Store e abra ele uma vez.
-- **O macOS bloqueou a abertura do app** — clique com o botão direito no
-  EstudaPDF.app → **Abrir** → **Abrir**. Só precisa fazer isso na primeira vez.
+- **O macOS bloqueou a abertura do app** — no macOS 15+: tente abrir,
+  clique em **Concluído** e depois em **Ajustes do Sistema → Privacidade e
+  Segurança → Abrir Mesmo Assim**. No macOS 14 ou anterior: botão direito no
+  EstudaPDF.app → **Abrir** → **Abrir**. Repete a cada versão baixada.
 - **Erro ao compilar** — copie a mensagem de erro e me mande, que eu corrijo.
 - **O macOS pediu permissão para acessar Documentos/Downloads** — permita: é o
   app reabrindo seus PDFs onde eles estão. Se você negar, o livro aparece como
@@ -156,7 +166,7 @@ Sources/EstudaPDF/
   FlashcardsView.swift         sessão de revisão e lista de cartões
   Theme.swift                  identidade visual (laranja, cartões, barras)
 Testes/
-  main.swift                   suíte de testes de lógica (319 verificações)
+  main.swift                   suíte de testes de lógica (327 verificações)
   run-tests.sh                 roda parse + testes + checagens do script
 ```
 
@@ -172,7 +182,7 @@ toolchain Swift instalada:
 
 Ela confere a sintaxe de todos os arquivos Swift, faz typecheck da lógica
 pura com warnings como erros, compila e executa os testes de lógica
-(**319 verificações**, em `-Onone` e em `-O`) e valida os scripts
+(**327 verificações**, em `-Onone` e em `-O`) e valida os scripts
 (`bash -n`, shellcheck se houver, argumentos inválidos do `criar-app.sh`).
 A cobertura inclui: sequências longas e invariantes do agendador de revisão
 espaçada, decode tolerante com JSON truncado/tipos errados/números extremos,

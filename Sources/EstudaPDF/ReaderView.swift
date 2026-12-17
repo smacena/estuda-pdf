@@ -118,7 +118,7 @@ struct ReaderView: View {
                 }
             }
         }
-        .alert("Não consegui relinkar o PDF", isPresented: $relinkFailed) {
+        .alert("Não consegui relocalizar o PDF", isPresented: $relinkFailed) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("O arquivo escolhido não pôde ser aberto como PDF (corrompido, vazio ou com senha). Escolha o PDF original do curso.")
@@ -308,11 +308,25 @@ struct ReaderView: View {
                         .foregroundStyle(.secondary)
                     TextField("Buscar no PDF", text: $searchText)
                         .frame(minWidth: 80, idealWidth: 140, maxWidth: 160)
+                        .accessibilityLabel("Buscar texto no PDF")
                         .onSubmit { controller.search(searchText) }
+                        .onChange(of: searchText) { newValue in
+                            // Apagar o termo limpa destaques e contagem.
+                            if newValue.trimmingCharacters(in: .whitespaces).isEmpty {
+                                controller.clearSearch()
+                            }
+                        }
 
                     if controller.isSearching {
                         ProgressView()
                             .controlSize(.small)
+                    }
+                    if !controller.isSearching, controller.searchCount == 0,
+                       controller.hasSearched, !searchText.isEmpty {
+                        Text("Nenhum resultado")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
                     }
                     if controller.searchCount > 0 {
                         Text("\(controller.searchIndex + 1)/\(controller.searchCount)\(controller.searchTruncated ? "+" : "")")

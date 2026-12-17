@@ -13,6 +13,7 @@ final class LibraryStore: ObservableObject {
     private var failedThumbnails: Set<UUID> = []
     private var saveWork: DispatchWorkItem?
     private var terminateObserver: NSObjectProtocol?
+    private var dayChangeObserver: NSObjectProtocol?
 
     private var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -32,12 +33,31 @@ final class LibraryStore: ObservableObject {
         ) { [weak self] _ in
             self?.flushSave()
         }
+        // Virada de meia-noite com o app aberto e ocioso: meta, sequência e
+        // vencidos são computados a partir de "hoje" e precisam redesenhar.
+        dayChangeObserver = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.pruneOldActivity()
+            self.objectWillChange.send()
+        }
     }
 
     // MARK: - Persistência
 
     private func load() {
-        guard let raw = try? Data(contentsOf: fileURL) else { return }
+        // Arquivo inexistente = primeira execução. Existente mas ilegível
+        // (permissão/disco) NÃO pode virar biblioteca vazia que o primeiro
+        // save sobrescreve: preserva cópia e avisa, como no decode falho.
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        guard let raw = try? Data(contentsOf: fileURL) else {
+            preserveUnreadableFile()
+            lastSaveError = "Não consegui ler seus dados salvos. Guardei uma cópia de segurança e comecei uma biblioteca nova."
+            return
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let decoded = try? decoder.decode(LibraryData.self, from: raw) {
@@ -54,6 +74,15 @@ final class LibraryStore: ObservableObject {
             try? raw.write(to: backup)
             lastSaveError = "Não consegui ler seus dados salvos. Guardei uma cópia em \(backup.lastPathComponent) e comecei uma biblioteca nova."
         }
+    }
+
+    private func preserveUnreadableFile() {
+        var backup = fileURL.appendingPathExtension("corrompido")
+        if FileManager.default.fileExists(atPath: backup.path) {
+            let stamp = Int(Date().timeIntervalSince1970)
+            backup = fileURL.appendingPathExtension("corrompido-\(stamp)")
+        }
+        try? FileManager.default.copyItem(at: fileURL, to: backup)
     }
 
     /// Remove atividade com mais de ~400 dias para o JSON não crescer sem limite.
@@ -91,7 +120,17 @@ final class LibraryStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             let raw = try encoder.encode(data)
+            // Backup rotativo do estado anterior: corrupção parcial, downgrade
+            // ou bug lógico não destroem a única cópia boa.
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                let backup = fileURL.appendingPathExtension("bak")
+                try? FileManager.default.removeItem(at: backup)
+                try? FileManager.default.copyItem(at: fileURL, to: backup)
+            }
             try raw.write(to: fileURL, options: .atomic)
+            // Notas e cartões são texto pessoal: só o dono lê.
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         } catch {
             lastSaveError = "Não consegui salvar seu progresso: \(error.localizedDescription)"
         }
@@ -135,6 +174,11 @@ final class LibraryStore: ObservableObject {
     @discardableResult
     func importURLs(_ urls: [URL]) -> [String] {
         var failed: [String] = []
+        // Caminhos canônicos pré-calculados: importar N arquivos não resolve
+        // symlinks da biblioteca inteira N vezes.
+        var canonicalPaths = data.books.map {
+            URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path
+        }
         for url in urls {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
@@ -150,9 +194,7 @@ final class LibraryStore: ObservableObject {
                 ?? (try? url.bookmarkData())
 
             let canonical = url.resolvingSymlinksInPath().path
-            if let index = data.books.firstIndex(where: {
-                URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == canonical
-            }) {
+            if let index = canonicalPaths.firstIndex(of: canonical) {
                 // Já existe: só atualiza o acesso, sem zerar o progresso.
                 data.books[index].bookmarkData = bookmark
                 data.books[index].totalPages = document.pageCount
@@ -177,6 +219,7 @@ final class LibraryStore: ObservableObject {
                 totalPages: document.pageCount
             )
             data.books.append(book)
+            canonicalPaths.append(canonical)
         }
         save()
         return failed
@@ -202,6 +245,14 @@ final class LibraryStore: ObservableObject {
         guard let document = PDFDocument(url: url), document.pageCount > 0, !document.isLocked else {
             return false
         }
+        // Relink para o arquivo de outro livro criaria dois progressos para
+        // o mesmo PDF; recusa (a tela mostra o alerta de falha).
+        let canonical = url.resolvingSymlinksInPath().path
+        let duplicatesOther = data.books.contains {
+            $0.id != id
+                && URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == canonical
+        }
+        guard !duplicatesOther else { return false }
         let bookmark = (try? url.bookmarkData(options: [.withSecurityScope],
                                               includingResourceValuesForKeys: nil,
                                               relativeTo: nil))
@@ -272,6 +323,23 @@ final class LibraryStore: ObservableObject {
                 book.totalPages = realTotal
                 Self.clampToTotalPages(&book)
             }
+        }
+    }
+
+    func cachedThumbnail(id: UUID) -> NSImage? {
+        thumbnailCache[id]
+    }
+
+    func thumbnailFailed(id: UUID) -> Bool {
+        failedThumbnails.contains(id)
+    }
+
+    func storeThumbnail(_ image: NSImage?, id: UUID) {
+        if let image {
+            thumbnailCache[id] = image
+            failedThumbnails.remove(id)
+        } else {
+            failedThumbnails.insert(id)
         }
     }
 

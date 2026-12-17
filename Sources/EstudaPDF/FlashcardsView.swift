@@ -19,7 +19,7 @@ struct FlashcardsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            LazyVStack(alignment: .leading, spacing: 22) {
                 header
                 sessionSection
                 Divider()
@@ -31,7 +31,7 @@ struct FlashcardsView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .sheet(isPresented: $showingNewCard) {
             FlashcardEditorView(
-                title: "Novo flashcard",
+                title: "Novo cartão",
                 books: store.books,
                 initialFront: "",
                 initialBack: "",
@@ -43,7 +43,7 @@ struct FlashcardsView: View {
         }
         .sheet(item: $editingCard) { card in
             FlashcardEditorView(
-                title: "Editar flashcard",
+                title: "Editar cartão",
                 books: store.books,
                 initialFront: card.front,
                 initialBack: card.back,
@@ -54,7 +54,7 @@ struct FlashcardsView: View {
                                       bookID: bookID, page: page)
             }
         }
-        .confirmationDialog("Excluir flashcard?",
+        .confirmationDialog("Excluir cartão?",
                             isPresented: Binding(get: { cardToDelete != nil },
                                                  set: { if !$0 { cardToDelete = nil } }),
                             titleVisibility: .visible) {
@@ -110,7 +110,7 @@ struct FlashcardsView: View {
                     .foregroundStyle(Color.green)
                 Text("Revisão concluída!")
                     .font(.title3.weight(.semibold))
-                Text("Você fez \(reviewedCount) revisão(ões) nesta sessão.")
+                Text(reviewedCount == 1 ? "Você fez 1 revisão nesta sessão." : "Você fez \(reviewedCount) revisões nesta sessão.")
                     .foregroundStyle(.secondary)
                 if store.dueFlashcardCount > 0 {
                     Button("Revisar os que venceram agora") {
@@ -133,7 +133,7 @@ struct FlashcardsView: View {
             }
         } else if store.dueFlashcardCount > 0 {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Você tem \(store.dueFlashcardCount) cartão(ões) vencendo hoje.")
+                Text(store.dueFlashcardCount == 1 ? "Você tem 1 cartão vencendo hoje." : "Você tem \(store.dueFlashcardCount) cartões vencendo hoje.")
                     .font(.headline)
                 Button {
                     startSession()
@@ -164,7 +164,7 @@ struct FlashcardsView: View {
     private func reviewCard(_ card: Flashcard) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                Text("Restam \(queue.count) • \(reviewedCount) revisão(ões) feitas")
+                Text("Restam \(queue.count) • \(reviewedCount) \(reviewedCount == 1 ? "revisão feita" : "revisões feitas")")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize()
@@ -176,6 +176,12 @@ struct FlashcardsView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
+                Button("Encerrar sessão") {
+                    queue = []
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .help("Encerra a sessão mantendo as notas já dadas")
             }
             if initialCount > 0 {
                 ThinProgressBar(fraction: Double(completedIDs.count)
@@ -202,7 +208,7 @@ struct FlashcardsView: View {
                             VStack(spacing: 2) {
                                 Text(grade.label)
                                     .font(.body.weight(.semibold))
-                                    .foregroundStyle(gradeColor(grade))
+                                    .foregroundStyle(gradeTextColor(grade))
                                 Text(SpacedRepetition.intervalLabel(
                                     days: SpacedRepetition.previewIntervalDays(card: card, grade: grade)))
                                     .font(.caption)
@@ -232,6 +238,16 @@ struct FlashcardsView: View {
         }
         .padding(20)
         .estudaCard(cornerRadius: 18)
+    }
+
+    /// Cor do texto da nota: variantes escuras com contraste no modo claro.
+    private func gradeTextColor(_ grade: ReviewGrade) -> Color {
+        switch grade {
+        case .again: return Color(red: 0.75, green: 0.10, blue: 0.10)
+        case .hard: return Theme.orangeDark
+        case .good: return Color(red: 0.08, green: 0.45, blue: 0.15)
+        case .easy: return Color(red: 0.05, green: 0.30, blue: 0.75)
+        }
     }
 
     private func gradeColor(_ grade: ReviewGrade) -> Color {
@@ -398,6 +414,14 @@ struct FlashcardsView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " • ")
     }
 
+    private static let dueDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "pt_BR")
+        formatter.dateStyle = .short
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
     private func dueLabel(_ card: Flashcard) -> String {
         let calendar = Calendar.current
         if SpacedRepetition.isDue(card) {
@@ -408,11 +432,7 @@ struct FlashcardsView: View {
         if calendar.isDateInTomorrow(card.dueDate) {
             return "Vence amanhã"
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "pt_BR")
-        formatter.dateStyle = .short
-        formatter.timeStyle = .none
-        return "Vence em \(formatter.string(from: card.dueDate))"
+        return "Vence em \(Self.dueDateFormatter.string(from: card.dueDate))"
     }
 }
 

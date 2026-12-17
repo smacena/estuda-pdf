@@ -65,7 +65,7 @@ struct ContentView: View {
         } message: {
             Text("Estes arquivos estão corrompidos, vazios ou protegidos por senha:\n"
                  + importFailures.prefix(10).joined(separator: "\n")
-                 + (importFailures.count > 10 ? "\n…e mais \(importFailures.count - 10) arquivo(s)." : ""))
+                 + (importFailures.count > 10 ? "\n…e mais \(importFailures.count - 10) \(importFailures.count - 10 == 1 ? "arquivo" : "arquivos")." : ""))
         }
         .alert("Aviso",
                isPresented: Binding(get: { store.lastSaveError != nil },
@@ -89,7 +89,7 @@ struct ContentView: View {
             }
             Button("Cancelar", role: .cancel) { bookToRemove = nil }
         } message: {
-            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. O arquivo PDF continua no disco.")
+            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. Os cartões deste livro ficam sem origem. O arquivo PDF continua no disco.")
         }
         .onReceive(NotificationCenter.default.publisher(for: .estudaPDFImportPDFs)) { _ in
             showingImporter = true

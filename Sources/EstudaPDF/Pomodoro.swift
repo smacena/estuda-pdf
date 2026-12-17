@@ -14,6 +14,10 @@ final class PomodoroModel: ObservableObject {
     private(set) var breakMinutes = 5
     /// Duração capturada no início da fase de foco atual, para o crédito ser o da sessão.
     private var sessionFocusMinutes = 25
+    /// Total da fase atual capturado no início dela (mudar ajustes no meio
+    /// não dessincroniza a barra de progresso).
+    private var currentPhaseTotalSeconds = 25 * 60
+    private var sleepObserver: NSObjectProtocol?
 
     /// Chamado quando um ciclo de foco termina, com os minutos estudados.
     var onFocusCompleted: ((Int) -> Void)?
@@ -26,9 +30,20 @@ final class PomodoroModel: ObservableObject {
 
     /// Duração total da fase atual, para a barra de progresso do cartão.
     var phaseTotalSeconds: Int {
-        StudyLogic.pomodoroPhaseSeconds(phase: phase,
-                                        focusMinutes: focusMinutes,
-                                        breakMinutes: breakMinutes)
+        max(1, currentPhaseTotalSeconds)
+    }
+
+    init() {
+        // Fechar a tampa não é estudar: pausa ao dormir, sem creditar o
+        // tempo de sleep nem disparar a fase seguinte ao acordar.
+        sleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isRunning else { return }
+            self.pause()
+        }
     }
 
     var formattedTime: String {
@@ -48,6 +63,7 @@ final class PomodoroModel: ObservableObject {
         // sessão (rodando ou pausada), o tempo restante é preservado.
         if shouldReset {
             remainingSeconds = (phase == .focus ? self.focusMinutes : self.breakMinutes) * 60
+            currentPhaseTotalSeconds = remainingSeconds
             if phase == .focus { sessionFocusMinutes = self.focusMinutes }
         }
     }
@@ -78,14 +94,30 @@ final class PomodoroModel: ObservableObject {
     /// Recalcula o restante a partir do relógio de parede.
     private func syncRemaining() {
         guard let endDate else { return }
-        remainingSeconds = max(0, Int(ceil(endDate.timeIntervalSinceNow)))
+        // Clamp ao total da fase: relógio do sistema voltando não infla o
+        // restante; só publica quando o segundo exibido muda (o tick é 0,5s).
+        let newValue = min(phaseTotalSeconds,
+                           max(0, Int(ceil(endDate.timeIntervalSinceNow))))
+        if newValue != remainingSeconds {
+            remainingSeconds = newValue
+        }
     }
 
     func reset() {
+        // Reiniciar credita o foco já decorrido, como pular/encerrar.
+        if phase == .focus {
+            syncRemaining()
+            let elapsed = StudyLogic.pomodoroElapsedCredit(
+                sessionMinutes: sessionFocusMinutes,
+                remainingSeconds: remainingSeconds
+            )
+            if elapsed > 0 { onFocusCompleted?(elapsed) }
+        }
         pause()
         phase = .focus
         sessionFocusMinutes = focusMinutes
         remainingSeconds = focusMinutes * 60
+        currentPhaseTotalSeconds = remainingSeconds
     }
 
     func skip() {
@@ -138,6 +170,7 @@ final class PomodoroModel: ObservableObject {
             sessionFocusMinutes = focusMinutes
             remainingSeconds = focusMinutes * 60
         }
+        currentPhaseTotalSeconds = remainingSeconds
         // Se estava rodando, a próxima fase já começa a contar; se estava
         // pausado, fica esperando o play com o tempo cheio da fase.
         endDate = isRunning ? Date().addingTimeInterval(TimeInterval(remainingSeconds)) : nil
@@ -218,7 +251,7 @@ struct PomodoroView: View {
             .foregroundStyle(.secondary)
 
             if pomodoro.completedCycles > 0 {
-                Text("\(pomodoro.completedCycles) ciclo(s) de foco concluído(s)")
+                Text(pomodoro.completedCycles == 1 ? "1 ciclo de foco concluído nesta sessão" : "\(pomodoro.completedCycles) ciclos de foco concluídos nesta sessão")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

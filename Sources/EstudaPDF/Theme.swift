@@ -10,7 +10,7 @@ enum Theme {
     /// Âmbar para o fim do gradiente das barras de progresso.
     static let amber = Color(red: 1.0, green: 0.62, blue: 0.16)
     /// Laranja mais escuro para fundos com texto branco pequeno (contraste).
-    static let orangeDark = Color(red: 0.80, green: 0.31, blue: 0.02)
+    static let orangeDark = Color(red: 0.72, green: 0.27, blue: 0.01)
 
     static var orangeGradient: LinearGradient {
         LinearGradient(colors: [amber, orange],
@@ -27,12 +27,12 @@ enum Theme {
     static func bookColor(for title: String) -> Color {
         let palette: [Color] = [
             Color(red: 0.49, green: 0.23, blue: 0.93),  // violeta
-            Color(red: 0.85, green: 0.32, blue: 0.10),  // laranja queimado
+            Color(red: 0.75, green: 0.27, blue: 0.07),  // laranja queimado
             Color(red: 0.10, green: 0.35, blue: 0.85),  // azul
-            Color(red: 0.05, green: 0.55, blue: 0.45),  // verde-azulado
+            Color(red: 0.04, green: 0.47, blue: 0.38),  // verde-azulado
             Color(red: 0.80, green: 0.20, blue: 0.45),  // rosa
-            Color(red: 0.85, green: 0.65, blue: 0.05),  // amarelo
-            Color(red: 0.20, green: 0.55, blue: 0.20),  // verde
+            Color(red: 0.62, green: 0.45, blue: 0.02),  // mostarda
+            Color(red: 0.16, green: 0.47, blue: 0.16),  // verde
             Color(red: 0.15, green: 0.45, blue: 0.70),  // azul-petróleo
         ]
         let seed = title.unicodeScalars.reduce(0) { $0 + Int($1.value) }

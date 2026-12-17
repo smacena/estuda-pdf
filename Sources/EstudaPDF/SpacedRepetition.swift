@@ -67,7 +67,8 @@ enum SpacedRepetition {
         case .good:
             switch repetitions {
             case 0: return 1
-            case 1: return 3
+            // max(3, interval + 1): Fácil (4d) seguido de Bom não regride para 3d.
+            case 1: return clampedInterval(max(3, interval + 1))
             default:
                 return clampedInterval(max(interval + 1,
                                            Int((Double(max(1, interval)) * ease).rounded())))
@@ -75,7 +76,7 @@ enum SpacedRepetition {
         case .easy:
             switch repetitions {
             case 0: return 4
-            case 1: return 7
+            case 1: return clampedInterval(max(7, interval + 1))
             default:
                 return clampedInterval(max(interval + 1,
                                            Int((Double(max(1, interval)) * ease * 1.3).rounded())))
@@ -125,16 +126,22 @@ enum SpacedRepetition {
     /// Vencimento no começo do dia alvo: cartão marcado para "amanhã" já
     /// aparece na fila ao abrir o app de manhã, sem depender da hora da revisão.
     static func dueDate(intervalDays: Int, now: Date, calendar: Calendar = .current) -> Date {
-        let start = calendar.startOfDay(for: now)
-        return calendar.date(byAdding: .day, value: clampedInterval(intervalDays), to: start) ?? start
+        // Normaliza o resultado com startOfDay: em dia de DST sem meia-noite,
+        // somar dias a partir das 01:00 geraria vencimento às 01:00.
+        guard let target = calendar.date(byAdding: .day, value: clampedInterval(intervalDays), to: now) else {
+            return calendar.startOfDay(for: now)
+        }
+        return calendar.startOfDay(for: target)
     }
 
     /// Cartão está vencido se vence até o fim do dia de hoje.
     static func isDue(_ card: Flashcard, now: Date = Date(), calendar: Calendar = .current) -> Bool {
-        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else {
+        guard let nextDay = calendar.date(byAdding: .day, value: 1, to: now) else {
             return card.dueDate <= now
         }
-        return card.dueDate < tomorrow
+        // startOfDay do dia seguinte (não startOfDay + 1 dia): em DST sem
+        // meia-noite, o segundo caminho adiantaria o vencimento em um dia.
+        return card.dueDate < calendar.startOfDay(for: nextDay)
     }
 
     /// Fila de revisão de hoje: vencidos primeiro, desempate pela criação.
