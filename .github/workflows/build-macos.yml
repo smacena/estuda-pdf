@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
 
       - name: Rodar a suíte de testes
-        run: ./Testes/run-tests.sh
+        run: bash ./Testes/run-tests.sh
 
       - name: Compilar e montar o EstudaPDF.app
         run: |
