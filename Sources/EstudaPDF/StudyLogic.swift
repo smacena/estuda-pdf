@@ -36,6 +36,11 @@ enum PomodoroPhase {
 }
 
 enum StudyLogic {
+    /// Teto são para índices de página vindos do disco: nenhum PDF real chega
+    /// perto disso, e o teto impede overflow em contas como `page + 1` na UI
+    /// quando o total de páginas está corrompido/desconhecido.
+    static let maximumPageIndex = 10_000_000
+
     // MARK: - Progresso e páginas
 
     /// Fração entre 0 e 1, com piso e teto (valor negativo ou acima do total
@@ -52,14 +57,23 @@ enum StudyLogic {
     /// Ajusta um livro ao total de páginas atual: clamp de posição, filtro de
     /// páginas/marcadores/notas fora do intervalo e deduplicação.
     static func clampBook(_ book: inout Book) {
-        book.exercisesDone = max(0, book.exercisesDone)
+        book.exercisesDone = min(1_000_000, max(0, book.exercisesDone))
         guard book.totalPages > 0 else {
             // Total desconhecido/corrompido: preserva notas, marcadores e
             // páginas estudadas. O total real é relido do arquivo ao abrir
-            // (refreshResolvedFile) e aí sim o clamp completo roda.
-            book.lastPage = max(0, book.lastPage)
-            book.furthestPage = max(0, book.furthestPage)
-            book.studiedPages = Array(Set(book.studiedPages.filter { $0 >= 0 })).sorted()
+            // (refreshResolvedFile) e aí sim o clamp completo roda. Só os
+            // valores absurdos ganham teto, para `page + 1` nunca estourar.
+            book.lastPage = min(maximumPageIndex, max(0, book.lastPage))
+            book.furthestPage = min(maximumPageIndex, max(0, book.furthestPage))
+            book.studiedPages = Array(Set(book.studiedPages.filter {
+                $0 >= 0 && $0 <= maximumPageIndex
+            })).sorted()
+            book.bookmarks = book.bookmarks.filter {
+                $0.page >= 0 && $0.page <= maximumPageIndex
+            }
+            book.notes = book.notes.filter {
+                $0.page >= 0 && $0.page <= maximumPageIndex
+            }
             return
         }
         let last = book.totalPages - 1
@@ -95,9 +109,11 @@ enum StudyLogic {
             }
         result.activity = data.activity.mapValues { activity in
             var copy = activity
-            copy.pages = max(0, activity.pages)
-            copy.minutes = max(0, activity.minutes)
-            copy.reviews = max(0, activity.reviews)
+            // Tetos generosos: contador corrompido em Int.max não pode
+            // estourar no próximo `+= 1` ao registrar atividade.
+            copy.pages = min(1_000_000, max(0, activity.pages))
+            copy.minutes = min(1_000_000, max(0, activity.minutes))
+            copy.reviews = min(1_000_000, max(0, activity.reviews))
             var seen = Set<String>()
             copy.visited = activity.visited.filter { seen.insert($0).inserted }
             return copy
@@ -127,7 +143,7 @@ enum StudyLogic {
             : SpacedRepetition.defaultEaseFactor
         copy.repetitions = min(100_000, max(0, card.repetitions))
         copy.lapses = min(100_000, max(0, card.lapses))
-        if let page = card.page, page < 0 {
+        if let page = card.page, page < 0 || page > maximumPageIndex {
             copy.page = nil
         }
         return copy

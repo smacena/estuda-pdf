@@ -35,9 +35,13 @@ Tudo funciona offline. Nenhum dado sai do seu Mac.
 O app já vem compilado pelo GitHub Actions a cada atualização:
 
 1. Abra o repositório **https://github.com/smacena/estuda-pdf** e clique na aba **Actions**
+   (para baixar, você precisa estar **logado no GitHub** — o GitHub só entrega
+   o arquivo para quem está logado)
 2. Clique na execução mais recente com o ✓ verde (**Build EstudaPDF (macOS)**)
 3. No fim da página, em **Artifacts**, baixe o **EstudaPDF-macOS**
-4. Descompacte o arquivo baixado — dentro dele está o **EstudaPDF.app**
+4. Descompacte o arquivo baixado. Dentro dele há outro arquivo,
+   **EstudaPDF-macOS.zip** — descompacte esse também: é dele que sai o
+   **EstudaPDF.app**
 5. Arraste o **EstudaPDF.app** para a pasta **Aplicativos**
 6. Na primeira abertura, o macOS pode bloquear por ser um app não notarizado:
    clique com o **botão direito** no EstudaPDF.app → **Abrir** → **Abrir**.
@@ -152,7 +156,7 @@ Sources/EstudaPDF/
   FlashcardsView.swift         sessão de revisão e lista de cartões
   Theme.swift                  identidade visual (laranja, cartões, barras)
 Testes/
-  main.swift                   suíte de testes de lógica (309 verificações)
+  main.swift                   suíte de testes de lógica (319 verificações)
   run-tests.sh                 roda parse + testes + checagens do script
 ```
 
@@ -168,7 +172,7 @@ toolchain Swift instalada:
 
 Ela confere a sintaxe de todos os arquivos Swift, faz typecheck da lógica
 pura com warnings como erros, compila e executa os testes de lógica
-(**309 verificações**, em `-Onone` e em `-O`) e valida os scripts
+(**319 verificações**, em `-Onone` e em `-O`) e valida os scripts
 (`bash -n`, shellcheck se houver, argumentos inválidos do `criar-app.sh`).
 A cobertura inclui: sequências longas e invariantes do agendador de revisão
 espaçada, decode tolerante com JSON truncado/tipos errados/números extremos,

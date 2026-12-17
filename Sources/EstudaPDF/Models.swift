@@ -52,7 +52,9 @@ struct BookmarkItem: Identifiable, Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.decodeOrDefault(UUID.self, forKey: .id, default: UUID())
         page = c.decodeOrDefault(Int.self, forKey: .page, default: 0)
-        label = c.decodeOrDefault(String.self, forKey: .label, default: "Página \(page + 1)")
+        // Sem `page + 1` direto: página corrompida em Int.max estouraria aqui.
+        label = c.decodeOrDefault(String.self, forKey: .label,
+                                  default: "Página \(page.addingReportingOverflow(1).partialValue)")
         createdAt = c.decodeOrDefault(Date.self, forKey: .createdAt, default: Date())
     }
 }
@@ -133,7 +135,10 @@ struct Book: Identifiable, Codable, Equatable {
 
     /// Progresso de leitura (pela página mais distante), 0...1
     var readingProgress: Double {
-        StudyLogic.progress(numerator: furthestPage + 1, denominator: totalPages)
+        // `furthestPage` corrompido em Int.max não pode estourar no +1:
+        // quem já passou do total está em 100% sem precisar somar.
+        StudyLogic.progress(numerator: furthestPage >= totalPages ? totalPages : furthestPage + 1,
+                            denominator: totalPages)
     }
 
     /// Progresso de estudo (páginas marcadas), 0...1

@@ -236,6 +236,40 @@ checkEqual("clamp total desconhecido preserva estudadas", emptyBook.studiedPages
 checkEqual("clamp total desconhecido preserva notas", emptyBook.notes.map(\.text), ["não apagar"])
 checkEqual("clamp total desconhecido preserva marcadores", emptyBook.bookmarks.map(\.label), ["não apagar"])
 
+// Regressão: página extrema com total corrompido não pode estourar em
+// `page + 1` (UI) nem em readingProgress.
+var extremeBook = Book(title: "Z", fileName: "z.pdf", path: "/tmp/z.pdf", totalPages: 0)
+extremeBook.lastPage = Int.max
+extremeBook.furthestPage = Int.max
+extremeBook.exercisesDone = Int.max
+extremeBook.studiedPages = [Int.max, 3]
+extremeBook.notes = [PageNote(page: Int.max, text: "absurda"), PageNote(page: 2, text: "boa")]
+extremeBook.bookmarks = [BookmarkItem(page: Int.max, label: "absurdo")]
+StudyLogic.clampBook(&extremeBook)
+checkEqual("clamp extremo limita posição", extremeBook.lastPage, StudyLogic.maximumPageIndex)
+checkEqual("clamp extremo limita furthest", extremeBook.furthestPage, StudyLogic.maximumPageIndex)
+checkEqual("clamp extremo limita exercícios", extremeBook.exercisesDone, 1_000_000)
+checkEqual("clamp extremo descarta estudada absurda", extremeBook.studiedPages, [3])
+checkEqual("clamp extremo descarta nota absurda", extremeBook.notes.map(\.text), ["boa"])
+check("clamp extremo descarta marcador absurdo", extremeBook.bookmarks.isEmpty)
+var rawExtreme = Book(title: "Z", fileName: "z.pdf", path: "/tmp/z.pdf", totalPages: 10)
+rawExtreme.furthestPage = Int.max
+checkClose("readingProgress extremo não estoura", rawExtreme.readingProgress, 1)
+let extremeActivity = StudyLogic.sanitized(LibraryData(
+    flashcards: [Flashcard(front: "f", back: "b", page: Int.max)],
+    activity: ["2026-12-16": DayActivity(pages: Int.max, minutes: Int.max, reviews: Int.max)]
+))
+checkEqual("sanitiza atividade extrema", extremeActivity.activity["2026-12-16"]?.pages, 1_000_000)
+check("sanitiza página absurda do cartão", extremeActivity.flashcards.first?.page == nil)
+if let decodedBookmark = decodeLibrary(
+    #"{"books":[{"title":"X","fileName":"x.pdf","path":"/tmp/x.pdf","totalPages":5,"bookmarks":[{"page":9223372036854775807}]}]}"#
+) {
+    check("decode marcador página extrema sem label não estoura",
+          decodedBookmark.books.first?.bookmarks.first != nil)
+} else {
+    check("decode marcador página extrema sem label não estoura", false)
+}
+
 let dirty = LibraryData(
     books: [clampBook],
     flashcards: [Flashcard(front: "f", back: "b", page: -3,

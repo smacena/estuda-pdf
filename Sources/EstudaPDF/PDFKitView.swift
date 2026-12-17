@@ -91,6 +91,9 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
         var counter = 0
 
         func walk(_ outline: PDFOutline, level: Int) {
+            // Teto de profundidade: PDF malformado com índice cíclico ou
+            // absurdamente aninhado não pode travar o app em recursão infinita.
+            guard level < 32 else { return }
             for i in 0..<outline.numberOfChildren {
                 guard let child = outline.child(at: i) else { continue }
                 if let page = child.destination?.page {
