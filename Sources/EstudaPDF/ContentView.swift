@@ -1,11 +1,22 @@
 import SwiftUI
+import AppKit
 import UniformTypeIdentifiers
+
+extension Notification.Name {
+    static let estudaPDFImportPDFs = Notification.Name("EstudaPDFImportPDFs")
+}
+
+enum SidebarSelection: Hashable {
+    case library
+    case flashcards
+    case book(UUID)
+}
 
 struct ContentView: View {
     @EnvironmentObject var store: LibraryStore
     @EnvironmentObject var pomodoro: PomodoroModel
 
-    @State private var selectedBookID: UUID?
+    @State private var selection: SidebarSelection? = .library
     @State private var showingImporter = false
     @State private var showingSettings = false
     @State private var bookToRemove: Book?
@@ -16,12 +27,22 @@ struct ContentView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 300)
         } detail: {
-            if let selectedBookID, let book = store.book(id: selectedBookID) {
-                ReaderView(bookID: book.id, initialPage: book.lastPage)
-                    .id(book.id)
-            } else {
+            switch selection {
+            case .flashcards:
+                FlashcardsView()
+            case .book(let bookID):
+                if let book = store.book(id: bookID) {
+                    ReaderView(bookID: book.id, initialPage: book.lastPage)
+                        .id(book.id)
+                } else {
+                    LibraryView(
+                        onOpen: { selection = .book($0) },
+                        onImport: { showingImporter = true }
+                    )
+                }
+            case .library, .none:
                 LibraryView(
-                    onOpen: { selectedBookID = $0 },
+                    onOpen: { selection = .book($0) },
                     onImport: { showingImporter = true }
                 )
             }
@@ -57,8 +78,8 @@ struct ContentView: View {
                             titleVisibility: .visible) {
             Button("Remover", role: .destructive) {
                 if let bookToRemove {
-                    if selectedBookID == bookToRemove.id {
-                        selectedBookID = nil
+                    if selection == .book(bookToRemove.id) {
+                        selection = .library
                     }
                     store.removeBook(id: bookToRemove.id)
                 }
@@ -67,6 +88,15 @@ struct ContentView: View {
             Button("Cancelar", role: .cancel) { bookToRemove = nil }
         } message: {
             Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. O arquivo PDF continua no disco.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .estudaPDFImportPDFs)) { _ in
+            showingImporter = true
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSApplication.willTerminateNotification)) { _ in
+            // Credita o foco decorrido e grava tudo antes de encerrar.
+            pomodoro.creditElapsedOnTerminate()
+            store.flushSave()
         }
         .onAppear {
             let settings = store.data.settings
@@ -80,10 +110,22 @@ struct ContentView: View {
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            List(selection: $selectedBookID) {
+            List(selection: $selection) {
                 Section {
                     Label("Biblioteca", systemImage: "books.vertical")
-                        .tag(Optional<UUID>.none)
+                        .tag(SidebarSelection.library)
+                    HStack {
+                        Label("Flashcards", systemImage: "rectangle.on.rectangle")
+                        Spacer()
+                        if store.dueFlashcardCount > 0 {
+                            Text("\(store.dueFlashcardCount)")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.25), in: Capsule())
+                        }
+                    }
+                    .tag(SidebarSelection.flashcards)
                 }
 
                 Section("Meus cursos") {
@@ -100,7 +142,7 @@ struct ContentView: View {
                             }
                         }
                         .padding(.vertical, 2)
-                        .tag(Optional(book.id))
+                        .tag(SidebarSelection.book(book.id))
                         .contextMenu {
                             Button("Remover da biblioteca", role: .destructive) {
                                 bookToRemove = book
@@ -122,8 +164,6 @@ struct ContentView: View {
                     } label: {
                         Label("Adicionar PDFs", systemImage: "plus")
                     }
-                    .keyboardShortcut("o", modifiers: .command)
-
                     Spacer()
 
                     Button {

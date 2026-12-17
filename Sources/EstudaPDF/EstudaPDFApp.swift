@@ -12,5 +12,13 @@ struct EstudaPDFApp: App {
                 .environmentObject(pomodoro)
         }
         .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("Adicionar PDFs…") {
+                    NotificationCenter.default.post(name: .estudaPDFImportPDFs, object: nil)
+                }
+                .keyboardShortcut("o", modifiers: .command)
+            }
+        }
     }
 }

@@ -53,33 +53,39 @@ struct LibraryView: View {
                 Label("Adicionar PDFs", systemImage: "plus")
             }
             .buttonStyle(.borderedProminent)
-            .keyboardShortcut("o", modifiers: .command)
         }
     }
 
     private var dashboard: some View {
         let today = store.todayActivity
         let settings = store.data.settings
+        let streak = store.streak
 
         return HStack(spacing: 14) {
             StatCard(
                 icon: "doc.text",
                 title: "Páginas hoje",
                 value: "\(today.pages) de \(settings.dailyPageGoal)",
-                progress: settings.dailyPageGoal > 0
-                    ? min(1, Double(today.pages) / Double(settings.dailyPageGoal)) : 0
+                progress: StudyLogic.progress(numerator: today.pages,
+                                              denominator: settings.dailyPageGoal)
             )
             StatCard(
                 icon: "clock",
                 title: "Minutos hoje",
                 value: "\(today.minutes) de \(settings.dailyMinuteGoal)",
-                progress: settings.dailyMinuteGoal > 0
-                    ? min(1, Double(today.minutes) / Double(settings.dailyMinuteGoal)) : 0
+                progress: StudyLogic.progress(numerator: today.minutes,
+                                              denominator: settings.dailyMinuteGoal)
+            )
+            StatCard(
+                icon: "rectangle.on.rectangle",
+                title: "Revisões hoje",
+                value: "\(today.reviews)",
+                progress: nil
             )
             StatCard(
                 icon: "flame",
                 title: "Sequência",
-                value: store.streak == 1 ? "1 dia" : "\(store.streak) dias",
+                value: streak == 1 ? "1 dia" : "\(streak) dias",
                 progress: nil
             )
             StatCard(
@@ -162,6 +168,8 @@ private struct BookCard: View {
     let book: Book
     let onOpen: () -> Void
 
+    @State private var coverImage: NSImage?
+
     var body: some View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 10) {
@@ -194,13 +202,26 @@ private struct BookCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .task(id: "\(book.id.uuidString)-\(book.path)") {
+            // Capa gerada fora da main thread para a biblioteca não travar ao abrir.
+            guard let url = store.resolveURL(for: book) else {
+                coverImage = nil
+                return
+            }
+            let image = await Task.detached(priority: .utility) {
+                LibraryStore.makeThumbnail(url: url)
+            }.value
+            if !Task.isCancelled {
+                coverImage = image
+            }
+        }
     }
 
     private var cover: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 8)
                 .fill(Color.secondary.opacity(0.15))
-            if let thumbnail = store.thumbnail(for: book) {
+            if let thumbnail = coverImage {
                 Image(nsImage: thumbnail)
                     .resizable()
                     .scaledToFit()

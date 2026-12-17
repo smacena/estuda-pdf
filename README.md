@@ -4,7 +4,7 @@ App nativo de macOS (SwiftUI + PDFKit) para estudar os PDFs dos cursos no MacBoo
 O problema que ele resolve não é abrir PDF — é **estudar**: continuar de onde parou,
 registrar o avanço e manter constância.
 
-## O que tem neste MVP
+## O que tem no app (versão 2.0)
 
 - **Biblioteca** com os cursos, capa (primeira página), total de páginas e % estudado
 - **Leitor que reabre exatamente na página onde você parou**
@@ -15,6 +15,9 @@ registrar o avanço e manter constância.
 - **Meta diária** de páginas e minutos, **sequência de dias estudados** e **Pomodoro** embutido
   (uma página só conta na meta depois de uns 8 segundos nela — folhear rápido não conta)
 - Índice interno do PDF (quando o arquivo tem), zoom e ir para uma página específica
+- **Flashcards com revisão espaçada** (novidade da v2): crie cartões a partir do
+  texto selecionado no PDF ou manualmente, e revise os que vencem a cada dia.
+  As revisões contam como atividade do dia e mantêm sua sequência
 
 Tudo funciona offline. Nenhum dado sai do seu Mac.
 
@@ -59,6 +62,24 @@ que o Finder mostra como "Aplicativos"):
 3. Nos ajustes (engrenagem no canto inferior esquerdo), defina sua meta diária
    e os tempos do Pomodoro
 
+## Flashcards e revisão espaçada
+
+- **Criar a partir do PDF:** no leitor, selecione um trecho do texto e clique em
+  **Criar flashcard**. O verso já vem preenchido com o trecho, o livro e a página;
+  você escreve a pergunta na frente e salva. (PDF escaneado, sem texto
+  selecionável, não funciona assim — crie o cartão manualmente.)
+- **Criar manualmente:** na barra lateral, **Flashcards** → **Novo cartão**.
+- **Revisar:** o número ao lado de **Flashcards** na barra lateral é quantos
+  cartões vencem hoje. Clique em **Começar revisão**, tente lembrar a resposta,
+  clique em **Mostrar resposta** e dê uma nota. Cada botão mostra quando o
+  cartão volta:
+  - **De novo** — não lembrou: o cartão repete ainda nesta sessão
+  - **Difícil** — lembrou com esforço: volta em pouco tempo
+  - **Bom** — lembrou bem: 1 dia, depois 3 dias, depois intervalos cada vez maiores
+  - **Fácil** — lembrou na hora: intervalo bem maior
+- Na mesma tela fica a lista de todos os cartões, com busca, filtro por livro,
+  edição e exclusão.
+
 ## Atalhos
 
 | Atalho | Ação |
@@ -71,7 +92,7 @@ que o Finder mostra como "Aplicativos"):
 
 ## Onde ficam seus dados
 
-Progresso, marcadores, notas, metas e histórico de estudo ficam em:
+Progresso, marcadores, notas, flashcards, metas e histórico de estudo ficam em:
 
 ```
 ~/Library/Application Support/EstudaPDF/library.json
@@ -107,11 +128,27 @@ Sources/EstudaPDF/
   PDFKitView.swift             ponte SwiftUI ↔ PDFKit
   Pomodoro.swift               timer Pomodoro
   SettingsView.swift           metas e tempos do Pomodoro
-  Models.swift                 modelos de dados
+  Models.swift                 modelos de dados (livros, flashcards, atividade)
   LibraryStore.swift           persistência e regras de progresso
+  StudyLogic.swift             regras puras (streak, metas, clamps) — testáveis
+  SpacedRepetition.swift       agendador de revisão espaçada — testável
+  FlashcardsView.swift         sessão de revisão e lista de cartões
+Testes/
+  main.swift                   suíte de testes de lógica (107 verificações)
+  run-tests.sh                 roda parse + testes + checagens do script
 ```
 
-## Próxima versão (v2)
+## Testes
 
-Flashcards a partir do texto selecionado, com revisão espaçada, e um modo de
-revisão misturando exercícios dos capítulos já estudados.
+A lógica pura (persistência tolerante, streak, metas, agendador de revisão)
+tem uma suíte executável que roda sem abrir o app — no Mac ou em Linux com a
+toolchain Swift instalada:
+
+```sh
+./Testes/run-tests.sh
+```
+
+Ela confere a sintaxe de todos os arquivos Swift, compila e executa os testes
+de lógica (107 verificações) e valida o `criar-app.sh` (bash -n, shellcheck se
+houver, argumentos inválidos). O que ela **não** substitui é compilar o app
+inteiro no Xcode/macOS: SwiftUI e PDFKit só existem no Mac.

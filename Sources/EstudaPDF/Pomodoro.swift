@@ -39,12 +39,16 @@ final class PomodoroModel: ObservableObject {
 
     func configure(focusMinutes: Int, breakMinutes: Int) {
         let oldFull = (phase == .focus ? self.focusMinutes : self.breakMinutes) * 60
-        let midSession = remainingSeconds != oldFull
+        let shouldReset = StudyLogic.pomodoroShouldResetOnConfigure(
+            isRunning: isRunning,
+            remainingSeconds: remainingSeconds,
+            oldFullSeconds: oldFull
+        )
         self.focusMinutes = max(1, focusMinutes)
         self.breakMinutes = max(1, breakMinutes)
         // Só reinicia o relógio se a fase ainda não começou; no meio de uma
         // sessão (rodando ou pausada), o tempo restante é preservado.
-        if !isRunning && !midSession {
+        if shouldReset {
             remainingSeconds = (phase == .focus ? self.focusMinutes : self.breakMinutes) * 60
             if phase == .focus { sessionFocusMinutes = self.focusMinutes }
         }
@@ -91,6 +95,22 @@ final class PomodoroModel: ObservableObject {
         finishPhase(countFocus: false)
     }
 
+    /// Credita o foco decorrido ao encerrar o app no meio da sessão.
+    /// Idempotente: depois de creditar, a sessão volta ao tempo cheio.
+    func creditElapsedOnTerminate() {
+        guard phase == .focus else { return }
+        syncRemaining()
+        let elapsed = StudyLogic.pomodoroElapsedCredit(
+            sessionMinutes: sessionFocusMinutes,
+            remainingSeconds: remainingSeconds
+        )
+        if elapsed > 0 {
+            onFocusCompleted?(elapsed)
+        }
+        remainingSeconds = sessionFocusMinutes * 60
+        endDate = nil
+    }
+
     private func tick() {
         syncRemaining()
         if remainingSeconds == 0 {
@@ -106,8 +126,11 @@ final class PomodoroModel: ObservableObject {
                 completedCycles += 1
                 onFocusCompleted?(sessionFocusMinutes)
             } else {
-                // Pular no meio credita os minutos já estudados.
-                let elapsed = sessionFocusMinutes - remainingSeconds / 60
+                // Pular no meio credita os minutos inteiros já estudados.
+                let elapsed = StudyLogic.pomodoroElapsedCredit(
+                    sessionMinutes: sessionFocusMinutes,
+                    remainingSeconds: remainingSeconds
+                )
                 if elapsed > 0 { onFocusCompleted?(elapsed) }
             }
             phase = .breakTime

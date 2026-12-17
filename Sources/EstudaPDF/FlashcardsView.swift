@@ -1,0 +1,491 @@
+import SwiftUI
+
+/// Tela de flashcards: sessão de revisão espaçada + lista completa.
+struct FlashcardsView: View {
+    @EnvironmentObject var store: LibraryStore
+
+    @State private var queue: [UUID] = []
+    @State private var initialCount = 0
+    @State private var completedIDs: Set<UUID> = []
+    @State private var reviewedCount = 0
+    @State private var revealed = false
+    @State private var sessionStarted = false
+
+    @State private var searchText = ""
+    @State private var bookFilter = "all"
+    @State private var showingNewCard = false
+    @State private var editingCard: Flashcard?
+    @State private var cardToDelete: Flashcard?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                header
+                sessionSection
+                Divider()
+                listSection
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .sheet(isPresented: $showingNewCard) {
+            FlashcardEditorView(
+                title: "Novo flashcard",
+                books: store.books,
+                initialFront: "",
+                initialBack: "",
+                initialBookID: nil,
+                initialPage: nil
+            ) { front, back, bookID, page in
+                store.addFlashcard(bookID: bookID, front: front, back: back, page: page)
+            }
+        }
+        .sheet(item: $editingCard) { card in
+            FlashcardEditorView(
+                title: "Editar flashcard",
+                books: store.books,
+                initialFront: card.front,
+                initialBack: card.back,
+                initialBookID: card.bookID,
+                initialPage: card.page
+            ) { front, back, bookID, page in
+                store.updateFlashcard(id: card.id, front: front, back: back,
+                                      bookID: bookID, page: page)
+            }
+        }
+        .confirmationDialog("Excluir flashcard?",
+                            isPresented: Binding(get: { cardToDelete != nil },
+                                                 set: { if !$0 { cardToDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("Excluir", role: .destructive) {
+                if let cardToDelete {
+                    store.deleteFlashcard(id: cardToDelete.id)
+                    if queue.contains(cardToDelete.id) {
+                        // Não expõe a resposta do próximo cartão da fila.
+                        revealed = false
+                        queue.removeAll { $0 == cardToDelete.id }
+                        if queue.isEmpty && reviewedCount == 0 {
+                            sessionStarted = false
+                        }
+                    }
+                }
+                cardToDelete = nil
+            }
+            Button("Cancelar", role: .cancel) { cardToDelete = nil }
+        } message: {
+            Text("O cartão e o histórico de revisão dele serão apagados.")
+        }
+    }
+
+    // MARK: - Cabeçalho
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Flashcards")
+                    .font(.largeTitle.weight(.bold))
+                Text("\(store.dueFlashcardCount) para revisar hoje • \(store.todayActivity.reviews) revisões feitas hoje • \(store.flashcards.count) cartões no total")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                showingNewCard = true
+            } label: {
+                Label("Novo cartão", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    // MARK: - Sessão de revisão
+
+    @ViewBuilder
+    private var sessionSection: some View {
+        if sessionStarted && queue.isEmpty {
+            VStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 40))
+                    .foregroundStyle(.green)
+                Text("Revisão concluída!")
+                    .font(.title3.weight(.semibold))
+                Text("Você fez \(reviewedCount) revisão(ões) nesta sessão.")
+                    .foregroundStyle(.secondary)
+                if store.dueFlashcardCount > 0 {
+                    Button("Revisar os que venceram agora") {
+                        startSession()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+        } else if sessionStarted, let cardID = queue.first,
+                  let card = store.flashcard(id: cardID) {
+            reviewCard(card)
+        } else if sessionStarted {
+            // Cartão da fila foi excluído no meio da sessão.
+            Button("Continuar") {
+                advanceQueue()
+            }
+        } else if store.dueFlashcardCount > 0 {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Você tem \(store.dueFlashcardCount) cartão(ões) vencendo hoje.")
+                    .font(.headline)
+                Button {
+                    startSession()
+                } label: {
+                    Label("Começar revisão", systemImage: "play.fill")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Nada para revisar agora.")
+                    .font(.headline)
+                Text(store.flashcards.isEmpty
+                     ? "Crie um cartão aqui ou selecione um trecho num PDF e use \"Criar flashcard\" no leitor."
+                     : "Volte amanhã: os próximos cartões vencem nos próximos dias.")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func reviewCard(_ card: Flashcard) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Restam \(queue.count) • \(reviewedCount) revisão(ões) feitas")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let origin = originText(card) {
+                    Text(origin)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if initialCount > 0 {
+                ProgressView(value: Double(completedIDs.count), total: Double(initialCount))
+            }
+
+            Text(card.front)
+                .font(.title3.weight(.semibold))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if revealed {
+                Divider()
+                Text(card.back)
+                    .font(.body)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: 10) {
+                    ForEach(ReviewGrade.allCases) { grade in
+                        Button {
+                            gradeCard(card, grade: grade)
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text(grade.label)
+                                    .font(.body.weight(.semibold))
+                                Text(SpacedRepetition.intervalLabel(
+                                    days: SpacedRepetition.previewIntervalDays(card: card, grade: grade)))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            } else {
+                Button {
+                    revealed = true
+                } label: {
+                    Label("Mostrar resposta", systemImage: "eye")
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .padding(18)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func startSession() {
+        queue = store.dueFlashcards.map(\.id)
+        initialCount = queue.count
+        completedIDs = []
+        reviewedCount = 0
+        revealed = false
+        sessionStarted = true
+    }
+
+    private func gradeCard(_ card: Flashcard, grade: ReviewGrade) {
+        store.reviewFlashcard(id: card.id, grade: grade)
+        reviewedCount += 1
+        if grade == .again {
+            // Volta no fim da fila desta sessão.
+            queue.append(card.id)
+        } else {
+            completedIDs.insert(card.id)
+        }
+        advanceQueue()
+    }
+
+    private func advanceQueue() {
+        if !queue.isEmpty {
+            queue.removeFirst()
+        }
+        revealed = false
+    }
+
+    // MARK: - Lista completa
+
+    private var filteredCards: [Flashcard] {
+        store.flashcards.filter { card in
+            let matchesBook: Bool
+            switch bookFilter {
+            case "all": matchesBook = true
+            case "none": matchesBook = card.bookID == nil
+            default: matchesBook = card.bookID?.uuidString == bookFilter
+            }
+            guard matchesBook else { return false }
+            let query = searchText.trimmingCharacters(in: .whitespaces)
+            guard !query.isEmpty else { return true }
+            let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+            return card.front.range(of: query, options: options) != nil
+                || card.back.range(of: query, options: options) != nil
+        }
+    }
+
+    private var listSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Text("Todos os cartões")
+                    .font(.title3.weight(.semibold))
+                Spacer()
+                Picker("Livro", selection: $bookFilter) {
+                    Text("Todos os livros").tag("all")
+                    Text("Sem livro").tag("none")
+                    ForEach(store.books) { book in
+                        Text(book.title).tag(book.id.uuidString)
+                    }
+                }
+                .frame(width: 220)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Buscar nos cartões", text: $searchText)
+                        .frame(width: 180)
+                }
+            }
+
+            let cards = filteredCards
+            if cards.isEmpty {
+                Text(store.flashcards.isEmpty
+                     ? "Nenhum cartão ainda."
+                     : "Nenhum cartão bate com a busca/filtro.")
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 12)
+            } else {
+                ForEach(cards) { card in
+                    cardRow(card)
+                    Divider()
+                }
+            }
+        }
+    }
+
+    private func cardRow(_ card: Flashcard) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(card.front)
+                    .font(.headline)
+                    .lineLimit(2)
+                Text(card.back)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                HStack(spacing: 8) {
+                    Text(dueLabel(card))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SpacedRepetition.isDue(card) ? Color.orange : Color.secondary)
+                    if let origin = originText(card) {
+                        Text(origin)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("intervalo \(card.intervalDays)d • \(card.repetitions) repetições • \(card.lapses) lapsos")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Button {
+                editingCard = card
+            } label: {
+                Image(systemName: "pencil")
+            }
+            .buttonStyle(.borderless)
+            .help("Editar cartão")
+            Button {
+                cardToDelete = card
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.borderless)
+            .help("Excluir cartão")
+        }
+        .padding(.vertical, 4)
+        .contextMenu {
+            Button("Editar") { editingCard = card }
+            Button("Excluir", role: .destructive) { cardToDelete = card }
+        }
+    }
+
+    private func originText(_ card: Flashcard) -> String? {
+        var parts: [String] = []
+        if let bookID = card.bookID, let book = store.book(id: bookID) {
+            parts.append(book.title)
+        }
+        if let page = card.page {
+            parts.append("página \(page + 1)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " • ")
+    }
+
+    private func dueLabel(_ card: Flashcard) -> String {
+        let calendar = Calendar.current
+        if SpacedRepetition.isDue(card) {
+            return card.dueDate < calendar.startOfDay(for: Date())
+                ? "Vencido"
+                : "Vence hoje"
+        }
+        if calendar.isDateInTomorrow(card.dueDate) {
+            return "Vence amanhã"
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "pt_BR")
+        formatter.dateStyle = .short
+        formatter.timeStyle = .none
+        return "Vence em \(formatter.string(from: card.dueDate))"
+    }
+}
+
+/// Folha de criar/editar cartão, usada na lista e a partir do leitor.
+struct FlashcardEditorView: View {
+    @Environment(\.dismiss) var dismiss
+
+    let title: String
+    let books: [Book]
+    let onSave: (String, String, UUID?, Int?) -> Void
+
+    @State private var front: String
+    @State private var back: String
+    @State private var bookSelection: String
+    @State private var pageText: String
+
+    init(title: String,
+         books: [Book],
+         initialFront: String,
+         initialBack: String,
+         initialBookID: UUID?,
+         initialPage: Int?,
+         onSave: @escaping (String, String, UUID?, Int?) -> Void) {
+        self.title = title
+        self.books = books
+        self.onSave = onSave
+        _front = State(initialValue: initialFront)
+        _back = State(initialValue: initialBack)
+        _bookSelection = State(initialValue: initialBookID?.uuidString ?? "none")
+        _pageText = State(initialValue: initialPage.map { "\($0 + 1)" } ?? "")
+    }
+
+    private var pageValue: Int? {
+        let trimmed = pageText.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let value = Int(trimmed), value >= 1 else { return nil }
+        return value - 1
+    }
+
+    private var pageIsInvalid: Bool {
+        let trimmed = pageText.trimmingCharacters(in: .whitespaces)
+        if !trimmed.isEmpty && pageValue == nil { return true }
+        if let pageValue,
+           let book = books.first(where: { $0.id.uuidString == bookSelection }),
+           book.totalPages > 0, pageValue >= book.totalPages {
+            return true
+        }
+        return false
+    }
+
+    private var canSave: Bool {
+        !front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !back.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !pageIsInvalid
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.title2.weight(.bold))
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Frente (pergunta)")
+                    .font(.subheadline.weight(.semibold))
+                TextEditor(text: $front)
+                    .frame(height: 70)
+                    .overlay(RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.secondary.opacity(0.35)))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Verso (resposta)")
+                    .font(.subheadline.weight(.semibold))
+                TextEditor(text: $back)
+                    .frame(height: 110)
+                    .overlay(RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.secondary.opacity(0.35)))
+            }
+
+            HStack(spacing: 12) {
+                Picker("Livro de origem", selection: $bookSelection) {
+                    Text("Sem livro").tag("none")
+                    ForEach(books) { book in
+                        Text(book.title).tag(book.id.uuidString)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    TextField("Página", text: $pageText)
+                        .frame(width: 80)
+                    if pageIsInvalid {
+                        Text("Número inválido")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancelar") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Salvar cartão") {
+                    onSave(front, back,
+                           bookSelection == "none" ? nil : UUID(uuidString: bookSelection),
+                           pageValue)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSave)
+            }
+        }
+        .padding(22)
+        .frame(width: 520)
+    }
+}

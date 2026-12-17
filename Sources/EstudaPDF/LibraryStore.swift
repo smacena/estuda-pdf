@@ -11,6 +11,8 @@ final class LibraryStore: ObservableObject {
 
     private var thumbnailCache: [UUID: NSImage] = [:]
     private var failedThumbnails: Set<UUID> = []
+    private var saveWork: DispatchWorkItem?
+    private var terminateObserver: NSObjectProtocol?
 
     private var fileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -22,6 +24,14 @@ final class LibraryStore: ObservableObject {
     init() {
         data = LibraryData()
         load()
+        // Save é coalescido (ver save()); no encerramento, grava na hora.
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.flushSave()
+        }
     }
 
     // MARK: - Persistência
@@ -31,24 +41,28 @@ final class LibraryStore: ObservableObject {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let decoded = try? decoder.decode(LibraryData.self, from: raw) {
-            data = decoded
+            data = StudyLogic.sanitized(decoded)
             pruneOldActivity()
         } else {
-            // Preserva o arquivo ilegível antes que qualquer save() o sobrescreva.
-            try? raw.write(to: fileURL.appendingPathExtension("corrompido"))
-            lastSaveError = "Não consegui ler seus dados salvos. Guardei uma cópia em library.json.corrompido e comecei uma biblioteca nova."
+            // Preserva o arquivo ilegível antes que qualquer save() o sobrescreva,
+            // sem apagar um backup anterior.
+            var backup = fileURL.appendingPathExtension("corrompido")
+            if FileManager.default.fileExists(atPath: backup.path) {
+                let stamp = Int(Date().timeIntervalSince1970)
+                backup = fileURL.appendingPathExtension("corrompido-\(stamp)")
+            }
+            try? raw.write(to: backup)
+            lastSaveError = "Não consegui ler seus dados salvos. Guardei uma cópia em \(backup.lastPathComponent) e comecei uma biblioteca nova."
         }
     }
 
     /// Remove atividade com mais de ~400 dias para o JSON não crescer sem limite.
     /// As chaves são "yyyy-MM-dd", então a comparação de texto equivale à de data.
     private func pruneOldActivity() {
-        guard let cutoff = Calendar.current.date(byAdding: .day, value: -400, to: Date()) else { return }
-        let cutoffKey = DayKey.string(for: cutoff)
-        let before = data.activity.count
-        data.activity = data.activity.filter { $0.key >= cutoffKey }
-        if data.activity.count != before {
-            save()
+        let pruned = StudyLogic.prunedActivity(data.activity, today: Date())
+        if pruned.count != data.activity.count {
+            data.activity = pruned
+            flushSave()
         }
     }
 
@@ -56,7 +70,22 @@ final class LibraryStore: ObservableObject {
         lastSaveError = nil
     }
 
+    /// Agenda a gravação coalescendo mudanças rápidas (virar várias páginas
+    /// não reescreve o JSON inteiro a cada página). `flushSave` grava já.
     private func save() {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.writeToDisk() }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    func flushSave() {
+        saveWork?.cancel()
+        saveWork = nil
+        writeToDisk()
+    }
+
+    private func writeToDisk() {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -84,29 +113,10 @@ final class LibraryStore: ObservableObject {
         data.activity[DayKey.today] ?? DayActivity()
     }
 
-    /// Dias seguidos com alguma atividade (páginas ou minutos), contando hoje ou ontem.
+    /// Dias seguidos com alguma atividade (páginas, minutos ou revisões),
+    /// contando hoje ou ontem. A regra vive em StudyLogic e é testada no Linux.
     var streak: Int {
-        let calendar = Calendar.current
-        var day = calendar.startOfDay(for: Date())
-
-        func hasActivity(_ date: Date) -> Bool {
-            guard let activity = data.activity[DayKey.string(for: date)] else { return false }
-            return activity.pages > 0 || activity.minutes > 0
-        }
-
-        if !hasActivity(day) {
-            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: day),
-                  hasActivity(yesterday) else { return 0 }
-            day = yesterday
-        }
-
-        var count = 0
-        while hasActivity(day) {
-            count += 1
-            guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
-            day = previous
-        }
-        return count
+        StudyLogic.streak(activity: data.activity, today: Date())
     }
 
     var totalStudiedPages: Int {
@@ -116,13 +126,7 @@ final class LibraryStore: ObservableObject {
     /// Ajusta progresso/marcadores/notas ao total de páginas atual do arquivo
     /// (relink ou reimportação para um PDF mais curto).
     private static func clampToTotalPages(_ book: inout Book) {
-        guard book.totalPages > 0 else { return }
-        let last = book.totalPages - 1
-        book.lastPage = min(max(0, book.lastPage), last)
-        book.furthestPage = min(max(0, book.furthestPage), last)
-        book.studiedPages = book.studiedPages.filter { $0 >= 0 && $0 <= last }
-        book.bookmarks = book.bookmarks.filter { $0.page >= 0 && $0.page <= last }
-        book.notes = book.notes.filter { $0.page >= 0 && $0.page <= last }
+        StudyLogic.clampBook(&book)
     }
 
     // MARK: - Importação
@@ -145,7 +149,10 @@ final class LibraryStore: ObservableObject {
                                                   relativeTo: nil))
                 ?? (try? url.bookmarkData())
 
-            if let index = data.books.firstIndex(where: { $0.path == url.path }) {
+            let canonical = url.resolvingSymlinksInPath().path
+            if let index = data.books.firstIndex(where: {
+                URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == canonical
+            }) {
                 // Já existe: só atualiza o acesso, sem zerar o progresso.
                 data.books[index].bookmarkData = bookmark
                 data.books[index].totalPages = document.pageCount
@@ -177,22 +184,24 @@ final class LibraryStore: ObservableObject {
 
     func removeBook(id: UUID) {
         data.books.removeAll { $0.id == id }
+        // Cartões do livro removido ficam sem origem, não órfãos.
+        for index in data.flashcards.indices where data.flashcards[index].bookID == id {
+            data.flashcards[index].bookID = nil
+            data.flashcards[index].page = nil
+        }
         thumbnailCache[id] = nil
         failedThumbnails.remove(id)
         save()
     }
 
-    /// Atualiza o caminho guardado quando o bookmark resolve para um local novo.
-    func updateResolvedPath(id: UUID, url: URL) {
-        guard let book = book(id: id), book.path != url.path else { return }
-        updateBook(id: id) { $0.path = url.path }
-    }
-
     /// Reaponta um livro para um novo local do arquivo, mantendo todo o progresso.
-    func relinkBook(id: UUID, to url: URL) {
+    @discardableResult
+    func relinkBook(id: UUID, to url: URL) -> Bool {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let document = PDFDocument(url: url), document.pageCount > 0, !document.isLocked else { return }
+        guard let document = PDFDocument(url: url), document.pageCount > 0, !document.isLocked else {
+            return false
+        }
         let bookmark = (try? url.bookmarkData(options: [.withSecurityScope],
                                               includingResourceValuesForKeys: nil,
                                               relativeTo: nil))
@@ -206,44 +215,73 @@ final class LibraryStore: ObservableObject {
         }
         thumbnailCache[id] = nil
         failedThumbnails.remove(id)
+        return true
     }
 
     /// Resolve o URL atual do arquivo (segue o arquivo se ele for movido/renomeado).
     func resolveURL(for book: Book) -> URL? {
+        resolveURLInfo(for: book)?.url
+    }
+
+    /// Como `resolveURL`, mas avisa se o bookmark está vencido (stale) e
+    /// precisa ser recriado antes que pare de resolver.
+    func resolveURLInfo(for book: Book) -> (url: URL, bookmarkIsStale: Bool)? {
         if let bookmark = book.bookmarkData {
             // Tenta com e sem security scope: a criação pode ter caído no bookmark comum.
-            for options: URL.BookmarkResolutionOptions in [[.withSecurityScope], []] {
+            let optionSets: [URL.BookmarkResolutionOptions] = [[.withSecurityScope], []]
+            for options in optionSets {
                 var stale = false
                 if let url = try? URL(resolvingBookmarkData: bookmark,
                                       options: options,
                                       relativeTo: nil,
                                       bookmarkDataIsStale: &stale),
                    FileManager.default.fileExists(atPath: url.path) {
-                    return url
+                    return (url, stale)
                 }
             }
         }
         let url = URL(fileURLWithPath: book.path)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return FileManager.default.fileExists(atPath: url.path) ? (url, false) : nil
     }
 
-    func thumbnail(for book: Book) -> NSImage? {
-        if let cached = thumbnailCache[book.id] { return cached }
-        if failedThumbnails.contains(book.id) { return nil }
-        guard let url = resolveURL(for: book) else {
-            failedThumbnails.insert(book.id)
-            return nil
+    /// Atualiza caminho e, se o bookmark estava vencido, recria o bookmark.
+    func refreshResolvedFile(id: UUID, url: URL, bookmarkIsStale: Bool) {
+        guard let book = book(id: id) else { return }
+        var newBookmark: Data?
+        if bookmarkIsStale {
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            newBookmark = (try? url.bookmarkData(options: [.withSecurityScope],
+                                                 includingResourceValuesForKeys: nil,
+                                                 relativeTo: nil))
+                ?? (try? url.bookmarkData())
         }
+        // Relê o total de páginas do arquivo real: corrige total zerado ou de
+        // uma versão antiga do PDF substituído no disco.
+        let accessing = url.startAccessingSecurityScopedResource()
+        let realTotal = PDFDocument(url: url)?.pageCount ?? 0
+        if accessing { url.stopAccessingSecurityScopedResource() }
+        let totalChanged = realTotal > 0 && realTotal != book.totalPages
+        guard book.path != url.path || newBookmark != nil || totalChanged else { return }
+        updateBook(id: id) { book in
+            book.path = url.path
+            if let newBookmark {
+                book.bookmarkData = newBookmark
+            }
+            if totalChanged {
+                book.totalPages = realTotal
+                Self.clampToTotalPages(&book)
+            }
+        }
+    }
+
+    /// Gera a capa sem tocar no estado do store (pode rodar fora da main thread).
+    static func makeThumbnail(url: URL) -> NSImage? {
         let accessing = url.startAccessingSecurityScopedResource()
         defer { if accessing { url.stopAccessingSecurityScopedResource() } }
         guard let document = PDFDocument(url: url),
-              let page = document.page(at: 0) else {
-            failedThumbnails.insert(book.id)
-            return nil
-        }
-        let image = page.thumbnail(of: NSSize(width: 240, height: 320), for: .cropBox)
-        thumbnailCache[book.id] = image
-        return image
+              let page = document.page(at: 0) else { return nil }
+        return page.thumbnail(of: NSSize(width: 240, height: 320), for: .cropBox)
     }
 
     // MARK: - Progresso
@@ -286,7 +324,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func isValidPage(_ book: Book, _ page: Int) -> Bool {
-        page >= 0 && page < book.totalPages
+        StudyLogic.isValidPage(totalPages: book.totalPages, page: page)
     }
 
     func toggleStudied(id: UUID, page: Int) {
@@ -365,7 +403,68 @@ final class LibraryStore: ObservableObject {
     }
 
     func updateSettings(_ settings: AppSettings) {
-        data.settings = settings
-        save()
+        data.settings = StudyLogic.sanitizedSettings(settings)
+        flushSave()
+    }
+
+    // MARK: - Flashcards
+
+    var flashcards: [Flashcard] {
+        data.flashcards.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    var dueFlashcards: [Flashcard] {
+        SpacedRepetition.dueCards(data.flashcards)
+    }
+
+    var dueFlashcardCount: Int {
+        // Sem ordenar: isto é lido a cada render da barra lateral.
+        data.flashcards.reduce(0) { $0 + (SpacedRepetition.isDue($1) ? 1 : 0) }
+    }
+
+    func flashcard(id: UUID) -> Flashcard? {
+        data.flashcards.first { $0.id == id }
+    }
+
+    @discardableResult
+    func addFlashcard(bookID: UUID?, front: String, back: String, page: Int?) -> Flashcard? {
+        let cleanFront = front.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBack = back.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanFront.isEmpty, !cleanBack.isEmpty else { return nil }
+        let card = Flashcard(bookID: bookID, front: cleanFront, back: cleanBack, page: page)
+        data.flashcards.append(card)
+        flushSave()
+        return card
+    }
+
+    func updateFlashcard(id: UUID, front: String, back: String, bookID: UUID?, page: Int?) {
+        let cleanFront = front.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanBack = back.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanFront.isEmpty, !cleanBack.isEmpty,
+              let index = data.flashcards.firstIndex(where: { $0.id == id }) else { return }
+        data.flashcards[index].front = cleanFront
+        data.flashcards[index].back = cleanBack
+        data.flashcards[index].bookID = bookID
+        data.flashcards[index].page = page
+        flushSave()
+    }
+
+    func deleteFlashcard(id: UUID) {
+        data.flashcards.removeAll { $0.id == id }
+        flushSave()
+    }
+
+    /// Aplica a nota da revisão, reagenda o cartão e conta a revisão no dia
+    /// (entra para a sequência de estudo). Devolve o cartão atualizado.
+    @discardableResult
+    func reviewFlashcard(id: UUID, grade: ReviewGrade, now: Date = Date()) -> Flashcard? {
+        guard let index = data.flashcards.firstIndex(where: { $0.id == id }) else { return nil }
+        let updated = SpacedRepetition.schedule(card: data.flashcards[index], grade: grade, now: now)
+        data.flashcards[index] = updated
+        var activity = todayActivity
+        activity.reviews += 1
+        data.activity[DayKey.today] = activity
+        flushSave()
+        return updated
     }
 }

@@ -26,8 +26,19 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
     /// True quando a busca parou no teto de resultados.
     @Published var searchTruncated = false
 
+    /// Último texto selecionado no PDF (normalizado) e a página dele.
+    /// Guardado porque clicar num botão SwiftUI pode limpar a seleção viva.
+    @Published private(set) var selectedText = ""
+    @Published private(set) var selectedPage: Int?
+    private(set) var selectedAt: Date?
+
     private var searchSelections: [PDFSelection] = []
-    private var searchGeneration = 0
+    /// Buscas são serializadas: o delegate do PDFKit não carrega token, então
+    /// uma busca nova só começa depois do fim da anterior. Sem isso, o fim da
+    /// busca antiga descartava os resultados da nova.
+    private var searchActive = false
+    private var searchCancelling = false
+    private var pendingQuery: String?
     /// Teto de resultados: termo comum em PDF grande geraria milhares de
     /// destaques e travaria a rolagem; 500 é mais do que suficiente para navegar.
     private let searchResultLimit = 500
@@ -35,18 +46,35 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
     // MARK: - Carregamento
 
     func beginLoading() {
+        // Cancela a busca ANTES de zerar o documento, senão o cancel cai no
+        // nil e searchActive nunca volta a false (busca morta na sessão).
+        resetSearchState()
+        clearSelection()
         documentLoaded = false
         loadErrorMessage = nil
         outline = []
         document = nil
-        clearSearch()
     }
 
     func failLoading(_ message: String) {
+        resetSearchState()
         document = nil
         outline = []
         documentLoaded = false
         loadErrorMessage = message
+    }
+
+    private func resetSearchState() {
+        pendingQuery = nil
+        document?.cancelFindString()
+        searchActive = false
+        searchCancelling = false
+        searchSelections = []
+        searchCount = 0
+        searchIndex = 0
+        isSearching = false
+        searchTruncated = false
+        pdfView?.highlightedSelections = nil
     }
 
     func finishLoading(document: PDFDocument, view: PDFView) {
@@ -107,49 +135,118 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
         pdfView?.autoScales = true
     }
 
+    // MARK: - Seleção de texto (flashcards)
+
+    /// Lê a seleção viva do PDFView. Só atualiza se houver texto de verdade:
+    /// limpar a seleção clicando num botão não apaga o último trecho capturado.
+    func captureSelection() {
+        guard let selection = pdfView?.currentSelection,
+              let raw = selection.string else { return }
+        let text = StudyLogic.normalizeSelectedText(raw)
+        guard !text.isEmpty else { return }
+        selectedText = text
+        selectedAt = Date()
+        if let document, let firstPage = selection.pages.first {
+            let index = document.index(for: firstPage)
+            selectedPage = (index != NSNotFound && index < document.pageCount) ? index : nil
+        } else {
+            selectedPage = nil
+        }
+    }
+
+    func clearSelection() {
+        selectedText = ""
+        selectedPage = nil
+        selectedAt = nil
+        pdfView?.currentSelection = nil
+    }
+
+    /// Seleção capturada há mais de 30s não vale mais: evita ressuscitar um
+    /// trecho antigo quando o usuário clica sem nada selecionado. O clique no
+    /// botão acontece segundos depois de selecionar, então 30s sobra.
+    var hasFreshSelection: Bool {
+        guard !selectedText.isEmpty, let selectedAt else { return false }
+        return Date().timeIntervalSince(selectedAt) <= 30
+    }
+
     // MARK: - Busca assíncrona
     // beginFindString roda fora da thread principal e avisa cada resultado
     // pelo delegate; a busca síncrona (findString) congelava a interface em
     // PDF grande com termo comum.
 
     func search(_ query: String) {
-        clearSearch()
-        searchGeneration += 1
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let document else { return }
+        guard !trimmed.isEmpty, document != nil else {
+            clearSearch()
+            return
+        }
+        if searchActive {
+            // Espera o fim da busca atual; o delegate inicia esta em seguida.
+            pendingQuery = trimmed
+            searchCancelling = true
+            document?.cancelFindString()
+            return
+        }
+        startSearch(trimmed)
+    }
+
+    private func startSearch(_ query: String) {
+        guard let document else { return }
+        searchSelections = []
+        searchCount = 0
+        searchIndex = 0
+        searchTruncated = false
+        searchCancelling = false
+        searchActive = true
         document.delegate = self
         isSearching = true
-        document.beginFindString(trimmed, withOptions: [.caseInsensitive, .diacriticInsensitive])
+        document.beginFindString(query, withOptions: [.caseInsensitive, .diacriticInsensitive])
     }
 
     func didMatchString(_ instance: PDFSelection) {
-        let generation = searchGeneration
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isSearching, generation == self.searchGeneration else { return }
+            guard let self, self.searchActive, !self.searchCancelling else { return }
+            // Resultado tardio de um documento anterior não entra nesta busca.
+            if let matchDocument = instance.pages.first?.document,
+               matchDocument !== self.document {
+                return
+            }
             guard self.searchSelections.count < self.searchResultLimit else {
                 self.searchTruncated = true
+                self.searchCancelling = true
                 self.document?.cancelFindString()
-                self.finishSearch()
+                self.finishSearchUI()
                 return
             }
             self.searchSelections.append(instance)
             self.searchCount = self.searchSelections.count
+            self.pdfView?.highlightedSelections = self.searchSelections
             if self.searchSelections.count == 1 {
                 self.searchIndex = 0
-                self.pdfView?.highlightedSelections = self.searchSelections
                 self.pdfView?.go(to: instance)
             }
         }
     }
 
     func documentDidEndDocumentFind(_ notification: Notification) {
+        let endedDocument = notification.object as? PDFDocument
         DispatchQueue.main.async { [weak self] in
-            self?.finishSearch()
+            guard let self else { return }
+            if let endedDocument, endedDocument !== self.document {
+                return
+            }
+            self.searchActive = false
+            self.searchCancelling = false
+            if let pending = self.pendingQuery {
+                self.pendingQuery = nil
+                self.startSearch(pending)
+            } else {
+                self.finishSearchUI()
+            }
         }
     }
 
-    private func finishSearch() {
-        guard isSearching else { return }
+    private func finishSearchUI() {
         isSearching = false
         searchCount = searchSelections.count
         if searchIndex >= searchSelections.count {
@@ -171,8 +268,14 @@ final class ReaderController: NSObject, ObservableObject, PDFDocumentDelegate {
     }
 
     func clearSearch() {
-        searchGeneration += 1
-        document?.cancelFindString()
+        pendingQuery = nil
+        if searchActive, document != nil {
+            searchCancelling = true
+            document?.cancelFindString()
+        } else {
+            searchActive = false
+            searchCancelling = false
+        }
         searchSelections = []
         searchCount = 0
         searchIndex = 0
@@ -189,7 +292,7 @@ struct PDFKitView: NSViewRepresentable {
     let onPageChange: (Int) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onPageChange: onPageChange)
+        Coordinator(onPageChange: onPageChange, controller: controller)
     }
 
     func makeNSView(context: Context) -> PDFView {
@@ -202,19 +305,30 @@ struct PDFKitView: NSViewRepresentable {
         view.minScaleFactor = 0.25
         view.maxScaleFactor = 5.0
 
-        controller.beginLoading()
         controller.pdfView = view
+        // Mutar @Published durante a atualização de view gera warning de
+        // runtime; adia para o próximo ciclo da main queue (a ordem FIFO
+        // preserva begin -> finish/fail).
+        DispatchQueue.main.async { [controller] in
+            controller.beginLoading()
+        }
 
         guard let document = PDFDocument(url: url) else {
-            controller.failLoading("Não consegui abrir este PDF. O arquivo pode estar corrompido.")
+            DispatchQueue.main.async { [controller] in
+                controller.failLoading("Não consegui abrir este PDF. O arquivo pode estar corrompido.")
+            }
             return view
         }
         if document.isLocked {
-            controller.failLoading("Este PDF está protegido por senha e não pode ser aberto aqui.")
+            DispatchQueue.main.async { [controller] in
+                controller.failLoading("Este PDF está protegido por senha e não pode ser aberto aqui.")
+            }
             return view
         }
         if document.pageCount == 0 {
-            controller.failLoading("Este PDF está vazio (nenhuma página).")
+            DispatchQueue.main.async { [controller] in
+                controller.failLoading("Este PDF está vazio (nenhuma página).")
+            }
             return view
         }
 
@@ -240,14 +354,16 @@ struct PDFKitView: NSViewRepresentable {
 
     final class Coordinator: NSObject {
         var onPageChange: (Int) -> Void
-        private var observer: NSObjectProtocol?
+        private weak var controller: ReaderController?
+        private var observers: [NSObjectProtocol] = []
 
-        init(onPageChange: @escaping (Int) -> Void) {
+        init(onPageChange: @escaping (Int) -> Void, controller: ReaderController) {
             self.onPageChange = onPageChange
+            self.controller = controller
         }
 
         func observe(_ pdfView: PDFView) {
-            observer = NotificationCenter.default.addObserver(
+            let pageObserver = NotificationCenter.default.addObserver(
                 forName: .PDFViewPageChanged,
                 object: pdfView,
                 queue: .main
@@ -259,13 +375,19 @@ struct PDFKitView: NSViewRepresentable {
                 guard index != NSNotFound, index < document.pageCount else { return }
                 self.onPageChange(index)
             }
+            let selectionObserver = NotificationCenter.default.addObserver(
+                forName: .PDFViewSelectionChanged,
+                object: pdfView,
+                queue: .main
+            ) { [weak self] _ in
+                self?.controller?.captureSelection()
+            }
+            observers = [pageObserver, selectionObserver]
         }
 
         func stopObserving() {
-            if let observer {
-                NotificationCenter.default.removeObserver(observer)
-            }
-            observer = nil
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
+            observers = []
         }
     }
 }

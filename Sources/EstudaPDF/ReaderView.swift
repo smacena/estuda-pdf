@@ -24,6 +24,12 @@ struct ReaderView: View {
     @State private var noteDraft = ""
     @State private var showingRelink = false
     @State private var showingResetConfirm = false
+    @State private var relinkFailed = false
+    @State private var showingFlashcardSheet = false
+    @State private var showingNoSelectionWarning = false
+    @State private var flashcardBackDraft = ""
+    @State private var flashcardPageDraft: Int?
+    @State private var reloadToken = 0
 
     // Estático para o timer não reiniciar a cada redesenho da tela.
     private static let minuteTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
@@ -68,10 +74,25 @@ struct ReaderView: View {
             store.savePosition(id: bookID, page: currentPage)
             stopAccessing()
         }
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSApplication.willTerminateNotification)) { _ in
+            // Cmd+Q não garante onDisappear: salva nota e posição agora.
+            noteSaveWork?.cancel()
+            saveNoteDraft()
+            store.savePosition(id: bookID, page: currentPage)
+            store.flushSave()
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSApplication.didBecomeActiveNotification)) { _ in
+            // Voltou para o app: rearma a permanência da página atual.
+            if controller.documentLoaded {
+                scheduleStudiedVisit(page: currentPage)
+            }
+        }
         .onReceive(Self.minuteTimer) { _ in
             // Conta o minuto de leitura, sem dobrar com o Pomodoro em foco.
             let pomodoroCounting = pomodoro.isRunning && pomodoro.phase == .focus
-            if NSApp.isActive && !pomodoroCounting && resolvedURL != nil {
+            if NSApp.isActive && !pomodoroCounting && resolvedURL != nil && controller.documentLoaded {
                 store.addMinutes(1)
             }
         }
@@ -87,8 +108,37 @@ struct ReaderView: View {
                       allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 stopAccessing()
-                store.relinkBook(id: bookID, to: url)
-                openResolvedFile()
+                if store.relinkBook(id: bookID, to: url) {
+                    // Mesmo caminho com arquivo corrigido também recarrega.
+                    reloadToken += 1
+                    openResolvedFile()
+                } else {
+                    relinkFailed = true
+                    openResolvedFile()
+                }
+            }
+        }
+        .alert("Não consegui relinkar o PDF", isPresented: $relinkFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("O arquivo escolhido não pôde ser aberto como PDF (corrompido, vazio ou com senha). Escolha o PDF original do curso.")
+        }
+        .alert("Nada selecionado", isPresented: $showingNoSelectionWarning) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Selecione um trecho do texto no PDF e clique em \"Criar flashcard\" de novo. Se o PDF for escaneado (imagem sem texto), crie o cartão manualmente na tela de Flashcards.")
+        }
+        .sheet(isPresented: $showingFlashcardSheet, onDismiss: { controller.clearSelection() }) {
+            FlashcardEditorView(
+                title: "Novo flashcard",
+                books: store.books,
+                initialFront: "",
+                initialBack: flashcardBackDraft,
+                initialBookID: bookID,
+                initialPage: flashcardPageDraft
+            ) { front, back, cardBookID, page in
+                store.addFlashcard(bookID: cardBookID, front: front, back: back, page: page)
+                controller.clearSelection()
             }
         }
     }
@@ -104,7 +154,7 @@ struct ReaderView: View {
                     PDFKitView(url: url, initialPage: initialPage, controller: controller) { page in
                         handlePageChange(page)
                     }
-                    .id(url.path)
+                    .id("\(url.path)-\(reloadToken)")
 
                     if let message = controller.loadErrorMessage {
                         loadErrorView(message: message)
@@ -164,6 +214,13 @@ struct ReaderView: View {
                 }
                 .keyboardShortcut("d", modifiers: .command)
                 .help("Marcar/desmarcar esta página como estudada (⌘D)")
+
+                Button {
+                    prepareFlashcard()
+                } label: {
+                    Label("Criar flashcard", systemImage: "plus.rectangle.on.rectangle")
+                }
+                .help("Cria um flashcard a partir do texto selecionado no PDF")
 
                 Button {
                     store.addBookmark(id: bookID, page: currentPage)
@@ -578,13 +635,36 @@ struct ReaderView: View {
 
     private func openResolvedFile() {
         stopAccessing()
-        guard let book, let url = store.resolveURL(for: book) else {
+        guard let book, let resolved = store.resolveURLInfo(for: book) else {
             resolvedURL = nil
             return
         }
-        resolvedURL = url
-        isAccessing = url.startAccessingSecurityScopedResource()
-        store.updateResolvedPath(id: bookID, url: url)
+        resolvedURL = resolved.url
+        isAccessing = resolved.url.startAccessingSecurityScopedResource()
+        store.refreshResolvedFile(id: bookID, url: resolved.url,
+                                  bookmarkIsStale: resolved.bookmarkIsStale)
+    }
+
+    private func prepareFlashcard() {
+        controller.captureSelection()
+        guard controller.hasFreshSelection else {
+            controller.clearSelection()
+            showingNoSelectionWarning = true
+            return
+        }
+        let text = controller.selectedText
+        guard !text.isEmpty else {
+            showingNoSelectionWarning = true
+            return
+        }
+        let page = controller.selectedPage ?? currentPage
+        flashcardPageDraft = page
+        if let book {
+            flashcardBackDraft = text + "\n\n— \(book.title), página \(page + 1)"
+        } else {
+            flashcardBackDraft = text
+        }
+        showingFlashcardSheet = true
     }
 
     private func stopAccessing() {
