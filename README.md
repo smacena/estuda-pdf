@@ -38,10 +38,8 @@ O app já vem compilado pelo GitHub Actions a cada atualização:
    (para baixar, você precisa estar **logado no GitHub** — o GitHub só entrega
    o arquivo para quem está logado)
 2. Clique na execução mais recente com o ✓ verde (**Build EstudaPDF (macOS)**)
-3. No fim da página, em **Artifacts**, baixe o **EstudaPDF-macOS**
-4. Descompacte o arquivo baixado. Dentro dele há outro arquivo,
-   **EstudaPDF-macOS.zip** — descompacte esse também: é dele que sai o
-   **EstudaPDF.app**
+3. No fim da página, em **Artifacts**, baixe o **EstudaPDF-macOS.zip**
+4. Descompacte o arquivo baixado: dele sai o **EstudaPDF.app**
 5. Arraste o **EstudaPDF.app** para a pasta **Aplicativos**
 6. Na primeira abertura, o macOS bloqueia por ser um app não notarizado.
    No **macOS 15 ou mais novo**: tente abrir o app (vai bloquear), clique em
