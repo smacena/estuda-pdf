@@ -30,9 +30,10 @@ jobs:
         run: ditto -c -k --keepParent EstudaPDF.app EstudaPDF-macOS.zip
 
       - name: Publicar o app para download
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: EstudaPDF-macOS
           path: EstudaPDF-macOS.zip
+          archive: false
           retention-days: 90
           if-no-files-found: error
