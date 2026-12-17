@@ -57,8 +57,11 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Sua biblioteca")
                     .font(.system(size: 32, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 Text("Continue de onde parou e acompanhe seu estudo.")
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
             }
             Spacer()
 
@@ -67,7 +70,7 @@ struct LibraryView: View {
                     .foregroundStyle(.secondary)
                 TextField("Buscar na biblioteca", text: $searchText)
                     .textFieldStyle(.plain)
-                    .frame(width: 130)
+                    .frame(minWidth: 90, idealWidth: 130, maxWidth: 150)
                 if !searchText.isEmpty {
                     Button {
                         searchText = ""
@@ -213,6 +216,8 @@ struct LibraryView: View {
                 .foregroundStyle(.secondary)
             Text("Nenhum livro bate com \"\(searchText)\".")
                 .font(.headline)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
             Button("Limpar busca") {
                 searchText = ""
             }
@@ -248,13 +253,19 @@ private struct StatCard: View {
                     Text(title)
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
                         Text(value)
                             .font(.system(size: 28, weight: .bold).monospacedDigit())
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.55)
                         if let suffix {
                             Text(suffix)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
                     }
                 }
@@ -279,6 +290,8 @@ private struct StatCard: View {
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .frame(height: 14, alignment: .leading)
             } else {
                 Spacer().frame(height: 14)
@@ -325,6 +338,7 @@ private struct BookCard: View {
                              : "Começar a estudar")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
 
                     Spacer(minLength: 8)
@@ -337,6 +351,8 @@ private struct BookCard: View {
                         Text("\(book.studiedPages.count) de \(book.totalPages) páginas")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                         Spacer()
                         Image(systemName: book.lastPage > 0 ? "play.fill" : "chevron.right")
                             .font(.system(size: 12, weight: .bold))

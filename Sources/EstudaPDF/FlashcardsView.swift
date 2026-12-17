@@ -167,11 +167,14 @@ struct FlashcardsView: View {
                 Text("Restam \(queue.count) • \(reviewedCount) revisão(ões) feitas")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize()
                 Spacer()
                 if let origin = originText(card) {
                     Text(origin)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             if initialCount > 0 {
@@ -348,10 +351,14 @@ struct FlashcardsView: View {
                         Text(origin)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                     Text("intervalo \(card.intervalDays)d • \(card.repetitions) repetições • \(card.lapses) lapsos")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
             }
             Spacer()

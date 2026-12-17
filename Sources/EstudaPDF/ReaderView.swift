@@ -202,6 +202,7 @@ struct ReaderView: View {
                     Text("Página \(currentPage + 1) de \(book.totalPages) • \(Int(book.studiedProgress * 100))% estudado")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
 
                 Spacer()
@@ -306,7 +307,7 @@ struct ReaderView: View {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                     TextField("Buscar no PDF", text: $searchText)
-                        .frame(width: 140)
+                        .frame(minWidth: 80, idealWidth: 140, maxWidth: 160)
                         .onSubmit { controller.search(searchText) }
 
                     if controller.isSearching {
@@ -317,6 +318,7 @@ struct ReaderView: View {
                         Text("\(controller.searchIndex + 1)/\(controller.searchCount)\(controller.searchTruncated ? "+" : "")")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
+                            .fixedSize()
                         Button {
                             controller.previousSearchResult()
                         } label: {
@@ -414,7 +416,7 @@ struct ReaderView: View {
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.leading, CGFloat(item.level) * 14)
+                        .padding(.leading, CGFloat(min(item.level, 6)) * 14)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -448,6 +450,7 @@ struct ReaderView: View {
                                     Image(systemName: "bookmark.fill")
                                         .foregroundStyle(.orange)
                                     Text(bookmark.label)
+                                        .lineLimit(1)
                                     Spacer()
                                 }
                                 .contentShape(Rectangle())
@@ -541,6 +544,8 @@ struct ReaderView: View {
                 store.markStudiedThrough(id: bookID, page: currentPage)
             } label: {
                 Label("Marcar até aqui como estudado", systemImage: "checkmark.circle")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
 
             Divider()
@@ -566,6 +571,8 @@ struct ReaderView: View {
                 showingResetConfirm = true
             } label: {
                 Label("Zerar progresso deste livro", systemImage: "arrow.counterclockwise")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .confirmationDialog("Zerar o progresso?",
                                 isPresented: $showingResetConfirm,
@@ -594,6 +601,9 @@ struct ReaderView: View {
             Text(book.path)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .multilineTextAlignment(.center)
                 .textSelection(.enabled)
             Text("Seu progresso, marcadores e notas estão salvos. É só apontar onde o PDF está agora.")
                 .font(.callout)

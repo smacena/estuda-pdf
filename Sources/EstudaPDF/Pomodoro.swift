@@ -165,6 +165,8 @@ struct PomodoroView: View {
 
             Text(pomodoro.formattedTime)
                 .font(.system(size: 36, weight: .bold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
 
             ThinProgressBar(
                 fraction: 1 - Double(pomodoro.remainingSeconds)
@@ -172,13 +174,12 @@ struct PomodoroView: View {
                 height: 5
             )
 
-            HStack(spacing: 12) {
-                Image(systemName: pomodoro.isRunning ? "pause.fill" : "play.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
                 Text(pomodoro.phase == .focus ? "Sessão de foco" : "Hora da pausa")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
                 Spacer()
 

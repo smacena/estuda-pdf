@@ -63,7 +63,9 @@ struct ContentView: View {
                                     set: { if !$0 { importFailures = [] } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Estes arquivos estão corrompidos, vazios ou protegidos por senha:\n" + importFailures.joined(separator: "\n"))
+            Text("Estes arquivos estão corrompidos, vazios ou protegidos por senha:\n"
+                 + importFailures.prefix(10).joined(separator: "\n")
+                 + (importFailures.count > 10 ? "\n…e mais \(importFailures.count - 10) arquivo(s)." : ""))
         }
         .alert("Aviso",
                isPresented: Binding(get: { store.lastSaveError != nil },
@@ -119,6 +121,7 @@ struct ContentView: View {
                     HStack {
                         Label("Flashcards", systemImage: "rectangle.on.rectangle")
                             .font(.body.weight(.medium))
+                            .lineLimit(1)
                         Spacer()
                         if store.dueFlashcardCount > 0 {
                             Text("\(store.dueFlashcardCount)")
@@ -127,6 +130,7 @@ struct ContentView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
                                 .background(Theme.orangeDark, in: Capsule())
+                                .fixedSize()
                         }
                     }
                     .tag(SidebarSelection.flashcards)
@@ -148,6 +152,7 @@ struct ContentView: View {
                             Text("\(Int(book.studiedProgress * 100))%")
                                 .font(.callout.monospacedDigit())
                                 .foregroundStyle(.secondary)
+                                .fixedSize()
                         }
                         .padding(.vertical, 2)
                         .help("Página \(book.lastPage + 1) de \(book.totalPages)")
