@@ -12,7 +12,7 @@ registrar o avanço e manter constância.
 - **Marcadores e anotações por página**
 - **Busca de texto** dentro do PDF aberto, com navegação entre resultados
   (busca assíncrona, sem travar a tela; mostra no máximo 500 resultados, com "+" quando há mais)
-- **Meta diária** de páginas e minutos, **sequência de dias estudados** e **Pomodoro** embutido
+- **Meta diária** de páginas e minutos, **sequência de dias estudados** e **Pomodoro** embutido, com sino ao fim de cada fase: duas badaladas graves ao fim do foco e três agudas ao fim da pausa (pular manualmente não toca)
   (uma página só conta na meta depois de uns 8 segundos nela — folhear rápido não conta)
 - Índice interno do PDF (quando o arquivo tem), zoom e ir para uma página específica
 - **Flashcards com revisão espaçada** (novidade da v2): crie cartões a partir do

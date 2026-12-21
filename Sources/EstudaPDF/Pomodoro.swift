@@ -49,7 +49,9 @@ enum PomodoroBell {
             NSSound(named: NSSound.Name("Glass"))?.play()
             return
         }
-        // Retém até terminar de tocar; a próxima badalada substitui.
+        // Retém até terminar de tocar; se outro sino ainda estiver tocando,
+        // para o anterior antes de substituir.
+        self.engine?.stop()
         self.engine = engine
         self.player = player
         player.scheduleBuffer(buffer, at: nil, options: []) {
