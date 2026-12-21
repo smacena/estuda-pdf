@@ -25,9 +25,9 @@ enum ReviewGrade: String, Codable, CaseIterable, Identifiable {
 /// arquivo de verdade no Linux e cobre cada nota e a sequência de intervalos.
 ///
 /// Regras:
-/// - **De novo**: volta em 1 dia e zera as repetições (SM-2 clássico,
-///   decisão do dono). Facilidade cai 0,20 e conta um lapso se já tinha
-///   sido aprendido.
+/// - **De novo**: intervalo 0, vence agora e o cartão repete ainda nesta
+///   sessão; repetições zeram. Facilidade cai 0,20 e conta um lapso se já
+///   tinha sido aprendido.
 /// - **Difícil**: intervalo curto (1 dia no cartão novo, depois ×1,2),
 ///   facilidade −0,15.
 /// - **Bom**: 1 dia, 3 dias, depois intervalo × facilidade.
@@ -60,7 +60,7 @@ enum SpacedRepetition {
         let ease = clampedEase(card.easeFactor)
         switch grade {
         case .again:
-            return 1
+            return 0
         case .hard:
             if repetitions == 0 { return 1 }
             return clampedInterval(max(interval + 1, Int((Double(max(1, interval)) * 1.2).rounded())))
@@ -97,13 +97,13 @@ enum SpacedRepetition {
         result.lapses = min(100_000, max(0, card.lapses))
         switch grade {
         case .again:
-            if repetitions > 0 {
+            if repetitions > 0 || card.intervalDays > 0 {
                 result.lapses = min(100_000, result.lapses + 1)
             }
             result.repetitions = 0
             result.easeFactor = max(minimumEaseFactor, ease - 0.20)
-            result.intervalDays = interval
-            result.dueDate = dueDate(intervalDays: interval, now: now, calendar: calendar)
+            result.intervalDays = 0
+            result.dueDate = now
         case .hard:
             result.repetitions = min(100_000, repetitions + 1)
             result.easeFactor = max(minimumEaseFactor, ease - 0.15)

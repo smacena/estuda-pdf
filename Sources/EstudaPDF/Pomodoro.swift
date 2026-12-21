@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import CoreGraphics
 
 final class PomodoroModel: ObservableObject {
     /// Fase definida em StudyLogic (decisão pura, testável sem UI).
@@ -19,22 +18,16 @@ final class PomodoroModel: ObservableObject {
     /// não dessincroniza a barra de progresso).
     private var currentPhaseTotalSeconds = 25 * 60
     private var sleepObserver: NSObjectProtocol?
-    /// Tempo de foco com atividade recente do usuário (decisão do dono:
-    /// o Pomodoro também exige atividade, mesmo limiar de 120s da leitura).
-    /// Só os minutos inteiros daqui são creditados na meta.
+    /// Tempo de foco com atividade recente do usuário. Só os minutos
+    /// inteiros daqui são creditados na meta (com a exigência de atividade
+    /// ligada nos Ajustes; desligada, credita o tempo decorrido).
     private var activeFocusSeconds = 0.0
+    /// Ajustes de atividade (mesmos da leitura), vindos de `configure`.
+    private var requireActivity = true
+    private var idleThresholdSeconds = 120
     /// Minutos já creditados nesta fase (pausa credita sem dobrar ao retomar).
     private var creditedFocusMinutes = 0
     private var lastTickDate: Date?
-
-    /// Segundos desde a última entrada do usuário (teclado/mouse/trackpad).
-    private static func secondsSinceLastInput() -> Double {
-        guard let anyInput = CGEventType(rawValue: UInt32.max) else {
-            return .infinity
-        }
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState,
-                                                       eventType: anyInput)
-    }
 
     /// Acumula o trecho desde o último tick se houve entrada recente.
     private func accumulateActiveFocus() {
@@ -44,16 +37,24 @@ final class PomodoroModel: ObservableObject {
         activeFocusSeconds = StudyLogic.pomodoroActiveSeconds(
             previous: activeFocusSeconds,
             tickSeconds: now.timeIntervalSince(lastTickDate),
-            idleSeconds: Self.secondsSinceLastInput())
+            idleSeconds: UserInputActivity.secondsSinceLastInput(),
+            thresholdSeconds: Double(idleThresholdSeconds))
     }
 
-    /// Credita os minutos ativos ainda não creditados. Com `final`, zera o
-    /// acumulado para a próxima fase de foco começar limpa.
+    /// Credita os minutos ainda não creditados: com atividade exigida, só
+    /// os minutos ativos; desligada, o tempo decorrido da sessão. Com
+    /// `final`, zera o acumulado para a próxima fase começar limpa.
     private func creditActiveFocus(final: Bool) {
         accumulateActiveFocus()
-        let total = StudyLogic.pomodoroActiveCreditMinutes(
+        if !requireActivity {
+            // O decorrido sai do relógio de parede, não dos ticks.
+            syncRemaining()
+        }
+        let total = StudyLogic.pomodoroCreditMinutes(
+            requireActivity: requireActivity,
             activeSeconds: activeFocusSeconds,
-            sessionMinutes: sessionFocusMinutes)
+            sessionMinutes: sessionFocusMinutes,
+            remainingSeconds: remainingSeconds)
         if total > creditedFocusMinutes {
             onFocusCompleted?(total - creditedFocusMinutes)
             creditedFocusMinutes = total
@@ -95,7 +96,11 @@ final class PomodoroModel: ObservableObject {
         String(format: "%02d:%02d", remainingSeconds / 60, remainingSeconds % 60)
     }
 
-    func configure(focusMinutes: Int, breakMinutes: Int) {
+    func configure(focusMinutes: Int, breakMinutes: Int,
+                   requireActivity: Bool = true,
+                   idleThresholdSeconds: Int = 120) {
+        self.requireActivity = requireActivity
+        self.idleThresholdSeconds = min(3600, max(30, idleThresholdSeconds))
         let oldFull = (phase == .focus ? self.focusMinutes : self.breakMinutes) * 60
         let shouldReset = StudyLogic.pomodoroShouldResetOnConfigure(
             isRunning: isRunning,
@@ -134,8 +139,8 @@ final class PomodoroModel: ObservableObject {
     }
 
     func pause() {
-        // Pausar (inclusive ao dormir) credita os minutos ativos inteiros
-        // já acumulados, sem dobrar quando retomar.
+        // Pausar (inclusive ao dormir) credita os minutos inteiros já
+        // acumulados/decorridos, sem dobrar quando retomar.
         if phase == .focus { creditActiveFocus(final: false) }
         syncRemaining()
         isRunning = false
@@ -158,7 +163,7 @@ final class PomodoroModel: ObservableObject {
     }
 
     func reset() {
-        // Reiniciar credita o foco ativo já acumulado, como pular/encerrar.
+        // Reiniciar credita o foco já acumulado/decorrido, como pular/encerrar.
         if phase == .focus {
             syncRemaining()
             creditActiveFocus(final: true)
@@ -195,15 +200,15 @@ final class PomodoroModel: ObservableObject {
 
     private func finishPhase(countFocus: Bool, naturalEnd: Bool) {
         // Som só no término natural; pular manualmente não apita.
-        // O crédito é só do tempo com atividade recente (decisão do dono),
-        // igual aos minutos de leitura: sair do computador não infla a meta.
+        // O crédito segue os Ajustes de atividade, igual aos minutos de
+        // leitura: exigindo atividade, sair do computador não infla a meta.
         if naturalEnd {
             NSSound(named: NSSound.Name("Glass"))?.play()
         }
         switch phase {
         case .focus:
             if countFocus { completedCycles += 1 }
-            // Término natural e pular creditam igual: minutos ativos inteiros.
+            // Término natural e pular creditam igual.
             creditActiveFocus(final: true)
             phase = .breakTime
             remainingSeconds = breakMinutes * 60

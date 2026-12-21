@@ -22,6 +22,10 @@ struct FlashcardsView: View {
     }
 
     @State private var searchText = ""
+    /// Com a busca focada, os atalhos de tecla única (Espaço/Return/1–4)
+    /// e o ⌘Z da sessão ficam desligados: digitar na busca não pode
+    /// revelar resposta, dar nota nem roubar o desfazer de texto.
+    @FocusState private var searchFocused: Bool
     @State private var bookFilter = "all"
     @State private var showingNewCard = false
     @State private var editingCard: Flashcard?
@@ -42,7 +46,7 @@ struct FlashcardsView: View {
         .sheet(isPresented: $showingNewCard) {
             FlashcardEditorView(
                 title: "Novo cartão",
-                books: store.books,
+                books: store.data.books,
                 initialFront: "",
                 initialBack: "",
                 initialBookID: nil,
@@ -54,7 +58,7 @@ struct FlashcardsView: View {
         .sheet(item: $editingCard) { card in
             FlashcardEditorView(
                 title: "Editar cartão",
-                books: store.books,
+                books: store.data.books,
                 initialFront: card.front,
                 initialBack: card.back,
                 initialBookID: card.bookID,
@@ -238,8 +242,10 @@ struct FlashcardsView: View {
                             .contentShape(RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
-                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")),
-                                          modifiers: [])
+                        .keyboardShortcut(searchFocused ? nil
+                                          : KeyboardShortcut(
+                                              KeyEquivalent(Character("\(index + 1)")),
+                                              modifiers: []))
                         .help("Tecla \(index + 1)")
                     }
                 }
@@ -252,11 +258,13 @@ struct FlashcardsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .keyboardShortcut(.space, modifiers: [])
+                    .keyboardShortcut(searchFocused ? nil
+                                      : KeyboardShortcut(.space, modifiers: []))
                     .help("Espaço ou Return revela a resposta")
                     // Segundo botão invisível só para o Return também revelar.
                     Button("") { revealed = true }
-                        .keyboardShortcut(.return, modifiers: [])
+                        .keyboardShortcut(searchFocused ? nil
+                                          : KeyboardShortcut(.return, modifiers: []))
                         .opacity(0)
                         .frame(width: 0, height: 0)
                         .accessibilityHidden(true)
@@ -294,7 +302,8 @@ struct FlashcardsView: View {
             }
             .buttonStyle(.borderless)
             .font(.caption)
-            .keyboardShortcut("z", modifiers: .command)
+            .keyboardShortcut(searchFocused ? nil
+                              : KeyboardShortcut("z", modifiers: .command))
             .help("Desfaz a última nota (⌘Z)")
         }
     }
@@ -375,7 +384,7 @@ struct FlashcardsView: View {
                 Picker("Livro", selection: $bookFilter) {
                     Text("Todos os livros").tag("all")
                     Text("Sem livro").tag("none")
-                    ForEach(store.books) { book in
+                    ForEach(store.data.books) { book in
                         Text(book.title).tag(book.id.uuidString)
                     }
                 }
@@ -384,6 +393,7 @@ struct FlashcardsView: View {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
                     TextField("Buscar nos cartões", text: $searchText)
+                        .focused($searchFocused)
                         .frame(width: 180)
                 }
             }

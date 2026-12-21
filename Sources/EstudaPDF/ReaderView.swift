@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import CoreGraphics
 import Combine
 import UniformTypeIdentifiers
 
@@ -35,16 +34,6 @@ struct ReaderView: View {
 
     // Estático para o timer não reiniciar a cada redesenho da tela.
     private static let minuteTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
-
-    /// Segundos desde a última entrada do usuário (teclado/mouse/trackpad)
-    /// na sessão inteira. `kCGAnyInputEventType` é o tipo "qualquer evento".
-    private static func secondsSinceLastInput() -> Double {
-        guard let anyInput = CGEventType(rawValue: UInt32.max) else {
-            return .infinity
-        }
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState,
-                                                       eventType: anyInput)
-    }
 
     enum InspectorTab: String, CaseIterable, Identifiable {
         case outline = "Índice"
@@ -102,13 +91,16 @@ struct ReaderView: View {
             }
         }
         .onReceive(Self.minuteTimer) { _ in
-            // Conta o minuto de leitura, sem dobrar com o Pomodoro em foco e
-            // só com entrada recente do usuário: PDF aberto com o dono longe
-            // do computador não infla a meta. (O Pomodoro segue a mesma
-            // regra: só credita o tempo com atividade recente.)
+            // Conta o minuto de leitura, sem dobrar com o Pomodoro em foco.
+            // Com a exigência de atividade ligada nos Ajustes (padrão), só
+            // com entrada recente: PDF aberto com o dono longe do computador
+            // não infla a meta. O Pomodoro segue a mesma opção.
             let pomodoroCounting = pomodoro.isRunning && pomodoro.phase == .focus
+            let settings = store.data.settings
             if StudyLogic.shouldCreditMinute(
-                idleSeconds: Self.secondsSinceLastInput(),
+                idleSeconds: UserInputActivity.secondsSinceLastInput(),
+                thresholdSeconds: Double(settings.idleThresholdSeconds),
+                requireActivity: settings.requireActivityForMinutes,
                 appActive: NSApp.isActive,
                 pomodoroCounting: pomodoroCounting,
                 documentLoaded: resolvedURL != nil && controller.documentLoaded) {
@@ -151,7 +143,7 @@ struct ReaderView: View {
         .sheet(isPresented: $showingFlashcardSheet, onDismiss: { controller.clearSelection() }) {
             FlashcardEditorView(
                 title: "Novo flashcard",
-                books: store.books,
+                books: store.data.books,
                 initialFront: "",
                 initialBack: flashcardBackDraft,
                 initialBookID: bookID,
@@ -177,9 +169,11 @@ struct ReaderView: View {
                                },
                                onDocumentLoaded: { pageCount in
                                    // Total real do documento já aberto: sem reler o arquivo.
+                                   // Segunda chamada: bookmark já tratado na
+                                   // abertura, não recriar de novo.
                                    store.refreshResolvedFile(
                                        id: bookID, url: url,
-                                       bookmarkIsStale: resolvedBookmarkStale,
+                                       bookmarkIsStale: false,
                                        knownTotalPages: pageCount)
                                })
                     .id("\(url.path)-\(reloadToken)")

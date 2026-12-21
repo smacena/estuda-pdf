@@ -136,7 +136,9 @@ enum StudyLogic {
             dailyPageGoal: min(200, max(1, settings.dailyPageGoal)),
             dailyMinuteGoal: min(600, max(5, settings.dailyMinuteGoal)),
             focusMinutes: min(120, max(5, settings.focusMinutes)),
-            breakMinutes: min(60, max(1, settings.breakMinutes))
+            breakMinutes: min(60, max(1, settings.breakMinutes)),
+            requireActivityForMinutes: settings.requireActivityForMinutes,
+            idleThresholdSeconds: min(3600, max(30, settings.idleThresholdSeconds))
         )
     }
 
@@ -215,14 +217,17 @@ enum StudyLogic {
 
     /// O minuto de leitura só conta com entrada recente do usuário: deixar o
     /// PDF aberto e sair do computador não infla a meta nem a sequência.
-    /// (O Pomodoro segue a mesma regra por decisão do dono: só credita o
-    /// tempo com atividade recente, ver `pomodoroActiveSeconds`.)
+    /// (O Pomodoro segue a mesma regra, ver `pomodoroActiveSeconds`.)
+    /// Com `requireActivity` desligado nos Ajustes, volta o comportamento
+    /// original: conta o minuto com o app ativo, sem olhar a ociosidade.
     static func shouldCreditMinute(idleSeconds: Double,
                                    thresholdSeconds: Double = 120,
+                                   requireActivity: Bool = true,
                                    appActive: Bool,
                                    pomodoroCounting: Bool,
                                    documentLoaded: Bool) -> Bool {
         guard appActive, !pomodoroCounting, documentLoaded else { return false }
+        guard requireActivity else { return true }
         return idleSeconds.isFinite && idleSeconds <= thresholdSeconds
     }
 
@@ -357,10 +362,10 @@ enum StudyLogic {
         return (session * 60 - remaining) / 60
     }
 
-    /// Tempo ativo acumulado num tick do foco (decisão do dono: o Pomodoro
-    /// também exige atividade). O trecho entre ticks só soma se houve
-    /// entrada do usuário nos últimos `thresholdSeconds` (mesmo limiar de
-    /// 120s dos minutos de leitura); ocioso além disso não acumula nada.
+    /// Tempo ativo acumulado num tick do foco. O trecho entre ticks só soma
+    /// se houve entrada do usuário nos últimos `thresholdSeconds` (mesmo
+    /// limiar dos minutos de leitura, padrão 120s); ocioso além disso não
+    /// acumula nada.
     /// Tick absurdo (relógio pulando, timer coalescido por muito tempo) é
     /// limitado a 65s para não creditar um salto inteiro de uma vez.
     static func pomodoroActiveSeconds(previous: Double,
@@ -380,6 +385,21 @@ enum StudyLogic {
         let session = min(max(0, sessionMinutes), 1_000_000)
         guard activeSeconds.isFinite, activeSeconds > 0 else { return 0 }
         return min(session, Int(activeSeconds / 60))
+    }
+
+    /// Minutos creditáveis de uma fase de foco, nos dois modos dos Ajustes:
+    /// exigindo atividade, só os minutos inteiros com entrada recente;
+    /// desligado, o tempo decorrido da sessão (comportamento original).
+    static func pomodoroCreditMinutes(requireActivity: Bool,
+                                      activeSeconds: Double,
+                                      sessionMinutes: Int,
+                                      remainingSeconds: Int) -> Int {
+        if requireActivity {
+            return pomodoroActiveCreditMinutes(activeSeconds: activeSeconds,
+                                               sessionMinutes: sessionMinutes)
+        }
+        return pomodoroElapsedCredit(sessionMinutes: sessionMinutes,
+                                     remainingSeconds: remainingSeconds)
     }
 
     /// Ao salvar ajustes, só reinicia o relógio se a fase ainda não começou;

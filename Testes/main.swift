@@ -77,6 +77,8 @@ if let old = decodeLibrary(oldJSON) {
     checkEqual("JSON antigo preserva progresso", old.books.first?.lastPage, 10)
     checkEqual("atividade antiga sem reviews vira 0", old.activity["2026-12-16"]?.reviews, 0)
     checkEqual("settings parcial usa padrão no resto", old.settings.focusMinutes, 25)
+    check("settings antigo: atividade exigida por padrão", old.settings.requireActivityForMinutes)
+    checkEqual("settings antigo: limiar padrão 120s", old.settings.idleThresholdSeconds, 120)
     let promoted = StudyLogic.sanitized(old)
     checkEqual("sanitização promove schema para 2", promoted.schemaVersion, 2)
 } else {
@@ -285,6 +287,14 @@ checkEqual("sanitiza settings página", clean.settings.dailyPageGoal, 1)
 checkEqual("sanitiza settings minutos", clean.settings.dailyMinuteGoal, 600)
 checkEqual("sanitiza settings foco", clean.settings.focusMinutes, 5)
 checkEqual("sanitiza settings pausa", clean.settings.breakMinutes, 60)
+checkEqual("sanitiza limiar de ociosidade no piso",
+           StudyLogic.sanitizedSettings(AppSettings(idleThresholdSeconds: 0)).idleThresholdSeconds, 30)
+checkEqual("sanitiza limiar de ociosidade no teto",
+           StudyLogic.sanitizedSettings(AppSettings(idleThresholdSeconds: 999_999)).idleThresholdSeconds, 3600)
+checkEqual("sanitiza limiar válido não muda",
+           StudyLogic.sanitizedSettings(AppSettings(idleThresholdSeconds: 300)).idleThresholdSeconds, 300)
+check("sanitiza preserva atividade desligada",
+      !StudyLogic.sanitizedSettings(AppSettings(requireActivityForMinutes: false)).requireActivityForMinutes)
 checkEqual("sanitiza atividade negativa", clean.activity["2026-12-16"]?.pages, 0)
 checkEqual("sanitiza reviews negativas", clean.activity["2026-12-16"]?.reviews, 0)
 checkEqual("sanitiza visited duplicado", clean.activity["2026-12-16"]?.visited, ["a", "b"])
@@ -381,18 +391,23 @@ let easyCap = scheduled(Flashcard(front: "f", back: "b", intervalDays: 10,
                                   easeFactor: 2.95, repetitions: 3), .easy)
 checkClose("Fácil respeita ease máxima", easyCap.easeFactor, 3.0)
 
-// De novo: volta em 1 dia e zera repetições (SM-2 clássico), ease -0,20, lapso só se aprendido
+// De novo (original): intervalo 0, vence agora e repete na sessão; zera repetições, ease -0,20, lapso só se aprendido
 let againNew = scheduled(newCard, .again)
-checkEqual("De novo cartão novo volta em 1 dia", againNew.intervalDays, 1)
+checkEqual("De novo cartão novo intervalo 0", againNew.intervalDays, 0)
 checkEqual("De novo cartão novo sem lapso", againNew.lapses, 0)
 checkClose("De novo ease -0,20", againNew.easeFactor, 2.3)
-check("De novo cartão novo vence amanhã", againNew.dueDate > now)
+checkEqual("De novo cartão novo vence agora", againNew.dueDate, now)
+checkEqual("De novo botão mostra agora", SpacedRepetition.intervalLabel(days: SpacedRepetition.previewIntervalDays(card: newCard, grade: .again)), "agora")
 let learned = Flashcard(front: "f", back: "b", intervalDays: 20,
                         easeFactor: 2.5, repetitions: 4, lapses: 1)
 let againLearned = scheduled(learned, .again)
 checkEqual("De novo zera repetições", againLearned.repetitions, 0)
-checkEqual("De novo 20 dias volta para 1", againLearned.intervalDays, 1)
+checkEqual("De novo 20 dias volta para 0", againLearned.intervalDays, 0)
+checkEqual("De novo aprendido vence agora", againLearned.dueDate, now)
 checkEqual("De novo conta lapso", againLearned.lapses, 2)
+let lapseByInterval = scheduled(Flashcard(front: "f", back: "b", intervalDays: 5,
+                                          repetitions: 0, lapses: 0), .again)
+checkEqual("De novo conta lapso por intervalo mesmo sem repetições", lapseByInterval.lapses, 1)
 let relearned = scheduled(againLearned, .good)
 checkEqual("Depois de De novo, Bom recomeça em 1 dia", relearned.intervalDays, 1)
 let againFloor = scheduled(Flashcard(front: "f", back: "b", intervalDays: 5,
@@ -465,7 +480,7 @@ for _ in 0..<6 {
         mixed = SpacedRepetition.schedule(card: mixed, grade: grade,
                                           now: now, calendar: utcCalendar)
         if grade == .again {
-            if mixed.intervalDays < 1 || mixed.dueDate <= utcCalendar.startOfDay(for: now) {
+            if mixed.intervalDays != 0 || mixed.dueDate != now {
                 mixedViolations += 1
             }
         } else if mixed.intervalDays < 1 || mixed.dueDate <= now {
@@ -511,16 +526,17 @@ for _ in 0..<10 {
                                          now: now, calendar: utcCalendar)
 }
 checkEqual("10x De novo em cartão novo: sem lapsos", againSim.lapses, 0)
-checkEqual("10x De novo: intervalo sempre 1 dia", againSim.intervalDays, 1)
+checkEqual("10x De novo: intervalo sempre 0", againSim.intervalDays, 0)
 checkClose("10x De novo: ease no piso", againSim.easeFactor, 1.3)
-check("10x De novo: vence amanhã", againSim.dueDate > now)
+checkEqual("10x De novo: vence agora", againSim.dueDate, now)
 
-// Cartão maduro que falha: volta a 1 dia e reaprende do zero.
+// Cartão maduro que falha: intervalo 0, repete na sessão e reaprende do zero.
 var mature = Flashcard(front: "f", back: "b", intervalDays: 180,
                        easeFactor: 2.6, repetitions: 8, lapses: 0)
 mature = scheduled(mature, .again)
 checkEqual("maduro De novo: lapso", mature.lapses, 1)
-checkEqual("maduro De novo: 180 volta para 1", mature.intervalDays, 1)
+checkEqual("maduro De novo: 180 volta para 0", mature.intervalDays, 0)
+checkEqual("maduro De novo: vence agora", mature.dueDate, now)
 checkEqual("maduro De novo: repetições zeradas", mature.repetitions, 0)
 mature = scheduled(mature, .good)
 checkEqual("maduro reaprendendo: Bom = 1 dia", mature.intervalDays, 1)
@@ -555,8 +571,8 @@ for (stateName, stateCard) in cardStates {
             && result.repetitions >= 0 && result.repetitions <= 100_000
             && result.lapses >= 0
         if grade == .again {
-            ok = ok && result.intervalDays >= 1 && result.intervalDays <= 3650
-                && result.dueDate > utcCalendar.startOfDay(for: now)
+            ok = ok && result.intervalDays == 0 && result.dueDate == now
+                && result.repetitions == 0
         } else {
             ok = ok && result.intervalDays >= 1 && result.intervalDays <= 3650
                 && result.dueDate > utcCalendar.startOfDay(for: now)
@@ -1138,7 +1154,7 @@ check("auditoria: cartão órfão perde origem e página",
 
 // MARK: - Correções da auditoria (A1, A2, A3, B2, B4, B5, B6)
 
-// A1: minuto de leitura exige entrada recente; Pomodoro também (decisão do dono).
+// A1: minuto de leitura exige entrada recente; Pomodoro também.
 check("A1 minuto com entrada recente conta",
       StudyLogic.shouldCreditMinute(idleSeconds: 30, appActive: true,
                                     pomodoroCounting: false, documentLoaded: true))
@@ -1160,6 +1176,40 @@ check("A1 minuto sem documento não conta",
 check("A1 ociosidade inválida não conta",
       !StudyLogic.shouldCreditMinute(idleSeconds: .nan, appActive: true,
                                      pomodoroCounting: false, documentLoaded: true))
+
+// Atividade configurável: desligada credita como antes; limiar customizado vale.
+check("atividade desligada: minuto ocioso conta (comportamento original)",
+      StudyLogic.shouldCreditMinute(idleSeconds: 9999, requireActivity: false,
+                                    appActive: true, pomodoroCounting: false,
+                                    documentLoaded: true))
+check("atividade desligada: app inativo continua sem contar",
+      !StudyLogic.shouldCreditMinute(idleSeconds: 0, requireActivity: false,
+                                     appActive: false, pomodoroCounting: false,
+                                     documentLoaded: true))
+check("limiar customizado 300s: ocioso há 200s conta",
+      StudyLogic.shouldCreditMinute(idleSeconds: 200, thresholdSeconds: 300,
+                                    appActive: true, pomodoroCounting: false,
+                                    documentLoaded: true))
+check("limiar customizado 60s: ocioso há 90s não conta",
+      !StudyLogic.shouldCreditMinute(idleSeconds: 90, thresholdSeconds: 60,
+                                     appActive: true, pomodoroCounting: false,
+                                     documentLoaded: true))
+checkEqual("pomodoro limiar customizado 300s: tick ocioso há 200s soma",
+           StudyLogic.pomodoroActiveSeconds(previous: 100, tickSeconds: 0.5,
+                                            idleSeconds: 200, thresholdSeconds: 300),
+           100.5)
+checkEqual("pomodoro desligado credita o decorrido",
+           StudyLogic.pomodoroCreditMinutes(requireActivity: false, activeSeconds: 0,
+                                            sessionMinutes: 25, remainingSeconds: 15 * 60),
+           10)
+checkEqual("pomodoro ligado credita só o ativo",
+           StudyLogic.pomodoroCreditMinutes(requireActivity: true, activeSeconds: 10 * 60,
+                                            sessionMinutes: 25, remainingSeconds: 0),
+           10)
+checkEqual("pomodoro ligado sem atividade não credita",
+           StudyLogic.pomodoroCreditMinutes(requireActivity: true, activeSeconds: 0,
+                                            sessionMinutes: 25, remainingSeconds: 0),
+           0)
 
 // Pomodoro ativo: só acumula tick com entrada recente (limiar 120s).
 checkEqual("pomodoro ativo: tick com entrada soma",
@@ -1296,13 +1346,14 @@ var undoRestored = undoGraded
 undoRestored = undoBase   // é assim que o desfazer restaura: snapshot inteiro
 checkEqual("B6 snapshot restaura o cartão exato", undoRestored, undoBase)
 
-// B6 (decisão do dono): De novo clássico, sem queda parcial — mesmo cartão
-// maduro volta em 1 dia, com repetições zeradas, e reaprende do zero.
+// B6: De novo original — mesmo cartão maduro volta a intervalo 0 e vence
+// agora (repete na sessão), com repetições zeradas, e reaprende do zero.
 let mature60 = Flashcard(front: "f", back: "b", intervalDays: 60,
                          easeFactor: 2.5, repetitions: 6)
 let dropped60 = SpacedRepetition.schedule(card: mature60, grade: .again, now: now,
                                           calendar: utcCalendar)
-checkEqual("B6 cartão de 60 dias + De novo volta em 1 dia", dropped60.intervalDays, 1)
+checkEqual("B6 cartão de 60 dias + De novo intervalo 0", dropped60.intervalDays, 0)
+checkEqual("B6 De novo vence agora", dropped60.dueDate, now)
 checkEqual("B6 De novo zera repetições do maduro", dropped60.repetitions, 0)
 let regrown = SpacedRepetition.schedule(card: dropped60, grade: .good, now: now,
                                         calendar: utcCalendar)
@@ -1313,9 +1364,9 @@ checkEqual("B6 De novo → Fácil recomeça em 4 dias", regrownEasy.intervalDays
 for shortInterval in [1, 2] {
     let short = Flashcard(front: "f", back: "b", intervalDays: shortInterval,
                           repetitions: 2)
-    checkEqual("B6 cartão de \(shortInterval)d + De novo volta em 1 dia",
+    checkEqual("B6 cartão de \(shortInterval)d + De novo intervalo 0",
                SpacedRepetition.schedule(card: short, grade: .again, now: now,
-                                         calendar: utcCalendar).intervalDays, 1)
+                                         calendar: utcCalendar).intervalDays, 0)
 }
 
 print("")

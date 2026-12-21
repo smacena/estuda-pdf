@@ -87,7 +87,11 @@ que o Finder mostra como "Aplicativos"):
    pode selecionar vários de uma vez
 2. Clique num curso para abrir. Ao fechar e reabrir, ele volta para a página onde você parou
 3. Nos ajustes (engrenagem no canto inferior esquerdo), defina sua meta diária
-   e os tempos do Pomodoro
+   e os tempos do Pomodoro. Lá também fica **"Exigir atividade para contar
+   minutos"** (ligada por padrão): minutos de leitura e do Pomodoro só contam
+   com uso recente de teclado ou mouse — o limiar padrão é 120 segundos sem
+   atividade (dá para mudar para 1 ou 5 minutos). Desligando, os minutos
+   contam com o app aberto, como antes
 
 ## Flashcards e revisão espaçada
 
@@ -100,8 +104,8 @@ que o Finder mostra como "Aplicativos"):
   cartões vencem hoje. Clique em **Começar revisão**, tente lembrar a resposta,
   clique em **Mostrar resposta** e dê uma nota. Cada botão mostra quando o
   cartão volta:
-  - **De novo** — não lembrou: o intervalo cai para cerca de 25% do anterior
-    (mínimo 1 dia) e o cartão repete ainda nesta sessão
+  - **De novo** — não lembrou: o cartão repete ainda nesta sessão
+    (o botão mostra "agora")
   - **Difícil** — lembrou com esforço: volta em pouco tempo
   - **Bom** — lembrou bem: 1 dia, depois 3 dias, depois intervalos cada vez maiores
   - **Fácil** — lembrou na hora: intervalo bem maior
@@ -176,7 +180,8 @@ Sources/EstudaPDF/
   ReaderView.swift             leitor, busca, marcadores, notas e progresso
   PDFKitView.swift             ponte SwiftUI ↔ PDFKit
   Pomodoro.swift               timer Pomodoro
-  SettingsView.swift           metas e tempos do Pomodoro
+  ActivityTracking.swift       ociosidade de teclado/mouse (contagem de minutos)
+  SettingsView.swift           metas, Pomodoro e contagem de minutos
   Models.swift                 modelos de dados (livros, flashcards, atividade)
   LibraryStore.swift           persistência e regras de progresso
   StudyLogic.swift             regras puras (streak, metas, clamps) — testáveis

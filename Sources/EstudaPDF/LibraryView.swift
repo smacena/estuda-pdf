@@ -33,25 +33,9 @@ struct LibraryView: View {
             store.removeBook(id: book.id)
         })
         .sheet(item: $bookToRename) { book in
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Renomear livro")
-                    .font(.title3.weight(.bold))
-                TextField("Título", text: $renameDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 360)
-                    .onSubmit { saveRename(book) }
-                HStack {
-                    Spacer()
-                    Button("Cancelar") { bookToRename = nil }
-                        .keyboardShortcut(.cancelAction)
-                    Button("Salvar") { saveRename(book) }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(renameDraft.trimmingCharacters(
-                            in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .padding(22)
+            RenameBookSheet(book: book, draft: $renameDraft,
+                            onSave: { saveRename($0) },
+                            onCancel: { bookToRename = nil })
         }
     }
 
@@ -64,7 +48,7 @@ struct LibraryView: View {
 
     private var visibleBooks: [Book] {
         // Busca/ordenação são lógica pura em StudyLogic (testável sem UI).
-        StudyLogic.visibleBooks(store.books, query: searchText, sort: sort)
+        StudyLogic.visibleBooks(store.data.books, query: searchText, sort: sort)
     }
 
     // MARK: - Cabeçalho

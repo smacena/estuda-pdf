@@ -9,6 +9,8 @@ struct SettingsView: View {
     @State private var dailyMinuteGoal: Int = 30
     @State private var focusMinutes: Int = 25
     @State private var breakMinutes: Int = 5
+    @State private var requireActivity: Bool = true
+    @State private var idleThresholdSeconds: Int = 120
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
@@ -29,6 +31,20 @@ struct SettingsView: View {
                     Stepper("Pausa: \(breakMinutes) min",
                             value: $breakMinutes, in: 1...60)
                 }
+
+                Section("Contagem de minutos") {
+                    Toggle("Exigir atividade para contar minutos",
+                           isOn: $requireActivity)
+                    Text("Ligado: minutos de leitura e do Pomodoro só contam com uso recente de teclado ou mouse. Desligado: contam com o app aberto, como antes.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker("Sem atividade por", selection: $idleThresholdSeconds) {
+                        Text("1 minuto").tag(60)
+                        Text("2 minutos").tag(120)
+                        Text("5 minutos").tag(300)
+                    }
+                    .disabled(!requireActivity)
+                }
             }
             .formStyle(.grouped)
 
@@ -44,10 +60,14 @@ struct SettingsView: View {
                         dailyPageGoal: dailyPageGoal,
                         dailyMinuteGoal: dailyMinuteGoal,
                         focusMinutes: focusMinutes,
-                        breakMinutes: breakMinutes
+                        breakMinutes: breakMinutes,
+                        requireActivityForMinutes: requireActivity,
+                        idleThresholdSeconds: idleThresholdSeconds
                     ))
                     pomodoro.configure(focusMinutes: focusMinutes,
-                                       breakMinutes: breakMinutes)
+                                       breakMinutes: breakMinutes,
+                                       requireActivity: requireActivity,
+                                       idleThresholdSeconds: idleThresholdSeconds)
                     dismiss()
                 }
                 .buttonStyle(.borderedProminent)
@@ -55,13 +75,17 @@ struct SettingsView: View {
             }
         }
         .padding(22)
-        .frame(width: 420)
+        .frame(width: 440)
         .onAppear {
             let settings = store.data.settings
             dailyPageGoal = settings.dailyPageGoal
             dailyMinuteGoal = settings.dailyMinuteGoal
             focusMinutes = settings.focusMinutes
             breakMinutes = settings.breakMinutes
+            requireActivity = settings.requireActivityForMinutes
+            // Limiar fora das opções do picker (JSON editado): volta ao padrão.
+            idleThresholdSeconds = [60, 120, 300].contains(settings.idleThresholdSeconds)
+                ? settings.idleThresholdSeconds : 120
         }
     }
 }

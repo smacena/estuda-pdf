@@ -257,17 +257,28 @@ struct AppSettings: Codable, Equatable {
     var dailyMinuteGoal: Int = 30
     var focusMinutes: Int = 25
     var breakMinutes: Int = 5
+    /// Minutos (leitura e Pomodoro) só contam com entrada recente do
+    /// usuário. Desligado, volta o comportamento original: leitura conta
+    /// com o app ativo e o Pomodoro credita o tempo decorrido.
+    var requireActivityForMinutes: Bool = true
+    /// Limiar de ociosidade em segundos (só vale com a opção acima ligada).
+    var idleThresholdSeconds: Int = 120
 
     enum CodingKeys: String, CodingKey {
         case dailyPageGoal, dailyMinuteGoal, focusMinutes, breakMinutes
+        case requireActivityForMinutes, idleThresholdSeconds
     }
 
     init(dailyPageGoal: Int = 10, dailyMinuteGoal: Int = 30,
-         focusMinutes: Int = 25, breakMinutes: Int = 5) {
+         focusMinutes: Int = 25, breakMinutes: Int = 5,
+         requireActivityForMinutes: Bool = true,
+         idleThresholdSeconds: Int = 120) {
         self.dailyPageGoal = dailyPageGoal
         self.dailyMinuteGoal = dailyMinuteGoal
         self.focusMinutes = focusMinutes
         self.breakMinutes = breakMinutes
+        self.requireActivityForMinutes = requireActivityForMinutes
+        self.idleThresholdSeconds = idleThresholdSeconds
     }
 
     init(from decoder: Decoder) throws {
@@ -276,6 +287,11 @@ struct AppSettings: Codable, Equatable {
         dailyMinuteGoal = c.decodeOrDefault(Int.self, forKey: .dailyMinuteGoal, default: 30)
         focusMinutes = c.decodeOrDefault(Int.self, forKey: .focusMinutes, default: 25)
         breakMinutes = c.decodeOrDefault(Int.self, forKey: .breakMinutes, default: 5)
+        // library.json anterior a estes campos abre com os padrões.
+        requireActivityForMinutes = c.decodeOrDefault(
+            Bool.self, forKey: .requireActivityForMinutes, default: true)
+        idleThresholdSeconds = c.decodeOrDefault(
+            Int.self, forKey: .idleThresholdSeconds, default: 120)
     }
 }
 

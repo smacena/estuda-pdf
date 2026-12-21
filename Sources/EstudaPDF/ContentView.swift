@@ -32,6 +32,36 @@ struct RemoveBookDialog: ViewModifier {
     }
 }
 
+/// Folha de renomear livro, compartilhada pela biblioteca e barra lateral.
+struct RenameBookSheet: View {
+    let book: Book
+    @Binding var draft: String
+    let onSave: (Book) -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Renomear livro")
+                .font(.title3.weight(.bold))
+            TextField("Título", text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 360)
+                .onSubmit { onSave(book) }
+            HStack {
+                Spacer()
+                Button("Cancelar") { onCancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Salvar") { onSave(book) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(draft.trimmingCharacters(
+                        in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(22)
+    }
+}
+
 enum SidebarSelection: Hashable {
     case library
     case flashcards
@@ -46,6 +76,8 @@ struct ContentView: View {
     @State private var showingImporter = false
     @State private var showingSettings = false
     @State private var bookToRemove: Book?
+    @State private var bookToRename: Book?
+    @State private var renameDraft = ""
     @State private var importFailures: [String] = []
     @State private var lastExternalOpen: (paths: [String], date: Date)?
 
@@ -107,6 +139,14 @@ struct ContentView: View {
             }
             store.removeBook(id: book.id)
         })
+        .sheet(item: $bookToRename) { book in
+            RenameBookSheet(book: book, draft: $renameDraft,
+                            onSave: { book in
+                                store.renameBook(id: book.id, title: renameDraft)
+                                bookToRename = nil
+                            },
+                            onCancel: { bookToRename = nil })
+        }
         .onReceive(NotificationCenter.default.publisher(for: .estudaPDFImportPDFs)) { _ in
             showingImporter = true
         }
@@ -143,7 +183,9 @@ struct ContentView: View {
         .onAppear {
             let settings = store.data.settings
             pomodoro.configure(focusMinutes: settings.focusMinutes,
-                               breakMinutes: settings.breakMinutes)
+                               breakMinutes: settings.breakMinutes,
+                               requireActivity: settings.requireActivityForMinutes,
+                               idleThresholdSeconds: settings.idleThresholdSeconds)
             pomodoro.onFocusCompleted = { minutes in
                 store.addMinutes(minutes)
             }
@@ -205,6 +247,10 @@ struct ContentView: View {
                         .tag(SidebarSelection.book(book.id))
                         .listRowBackground(rowBackground(for: .book(book.id)))
                         .contextMenu {
+                            Button("Renomear…") {
+                                renameDraft = book.title
+                                bookToRename = book
+                            }
                             Button("Remover da biblioteca", role: .destructive) {
                                 bookToRemove = book
                             }
