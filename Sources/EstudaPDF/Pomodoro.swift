@@ -1,5 +1,69 @@
 import SwiftUI
 import AppKit
+import AVFoundation
+
+/// Sinos do Pomodoro, sintetizados na hora (o macOS não tem um som de sino
+/// entre os sons do sistema), com harmônicos e decaimento de sino de mesa:
+/// fim do foco = duas badaladas graves (hora da pausa); fim da pausa =
+/// três badaladas agudas (hora de voltar).
+enum PomodoroBell {
+    private static var engine: AVAudioEngine?
+    private static var player: AVAudioPlayerNode?
+
+    static func ring(strikes: Int, fundamental: Double) {
+        let sampleRate = 44_100.0
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate,
+                                         channels: 1) else { return }
+        // Badaladas espaçadas de 0,45 s, com cauda de decaimento.
+        let duration = 0.45 * Double(max(1, strikes)) + 1.2
+        let frameCount = AVAudioFrameCount(sampleRate * duration)
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: frameCount),
+              let channel = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = frameCount
+        // Parciais típicos de sino (fundamental + inarmônicos) e pesos.
+        let partials: [(ratio: Double, weight: Double)] =
+            [(1.0, 1.0), (2.76, 0.55), (5.40, 0.28), (8.93, 0.12)]
+                for strike in 0..<max(1, strikes) {
+            let strikeStart = 0.45 * Double(strike)
+            let startFrame = Int(strikeStart * sampleRate)
+            for frame in startFrame..<Int(frameCount) {
+                let t = Double(frame - startFrame) / sampleRate
+                let envelope = exp(-3.2 * t)
+                var sample = 0.0
+                for partial in partials {
+                    sample += partial.weight
+                        * sin(2 * Double.pi * fundamental * partial.ratio * t)
+                }
+                channel[frame] += Float(0.32 * envelope * sample)
+            }
+        }
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        do {
+            try engine.start()
+        } catch {
+            // Sem áudio disponível: volta ao som do sistema.
+            NSSound(named: NSSound.Name("Glass"))?.play()
+            return
+        }
+        // Retém até terminar de tocar; a próxima badalada substitui.
+        self.engine = engine
+        self.player = player
+        player.scheduleBuffer(buffer, at: nil, options: []) {
+            DispatchQueue.main.async {
+                if self.player === player {
+                    self.engine?.stop()
+                    self.engine = nil
+                    self.player = nil
+                }
+            }
+        }
+        player.play()
+    }
+}
 
 final class PomodoroModel: ObservableObject {
     /// Fase definida em StudyLogic (decisão pura, testável sem UI).
@@ -199,11 +263,17 @@ final class PomodoroModel: ObservableObject {
     }
 
     private func finishPhase(countFocus: Bool, naturalEnd: Bool) {
-        // Som só no término natural; pular manualmente não apita.
+        // Sino só no término natural; pular manualmente não toca.
         // O crédito segue os Ajustes de atividade, igual aos minutos de
         // leitura: exigindo atividade, sair do computador não infla a meta.
         if naturalEnd {
-            NSSound(named: NSSound.Name("Glass"))?.play()
+            // Fim do foco: duas badaladas graves. Fim da pausa (voltar):
+            // três badaladas agudas, para distinguir sem olhar a tela.
+            if phase == .focus {
+                PomodoroBell.ring(strikes: 2, fundamental: 660)
+            } else {
+                PomodoroBell.ring(strikes: 3, fundamental: 1_100)
+            }
         }
         switch phase {
         case .focus:
