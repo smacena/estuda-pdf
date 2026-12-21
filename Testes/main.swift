@@ -381,7 +381,7 @@ let easyCap = scheduled(Flashcard(front: "f", back: "b", intervalDays: 10,
                                   easeFactor: 2.95, repetitions: 3), .easy)
 checkClose("Fácil respeita ease máxima", easyCap.easeFactor, 3.0)
 
-// De novo: queda parcial (~25%, mínimo 1 dia), ease -0,20, lapso só se aprendido
+// De novo: volta em 1 dia e zera repetições (SM-2 clássico), ease -0,20, lapso só se aprendido
 let againNew = scheduled(newCard, .again)
 checkEqual("De novo cartão novo volta em 1 dia", againNew.intervalDays, 1)
 checkEqual("De novo cartão novo sem lapso", againNew.lapses, 0)
@@ -390,11 +390,11 @@ check("De novo cartão novo vence amanhã", againNew.dueDate > now)
 let learned = Flashcard(front: "f", back: "b", intervalDays: 20,
                         easeFactor: 2.5, repetitions: 4, lapses: 1)
 let againLearned = scheduled(learned, .again)
-checkEqual("De novo preserva repetições", againLearned.repetitions, 4)
-checkEqual("De novo 20 dias cai para 5", againLearned.intervalDays, 5)
+checkEqual("De novo zera repetições", againLearned.repetitions, 0)
+checkEqual("De novo 20 dias volta para 1", againLearned.intervalDays, 1)
 checkEqual("De novo conta lapso", againLearned.lapses, 2)
 let relearned = scheduled(againLearned, .good)
-checkEqual("Depois de De novo, Bom cresce do reduzido", relearned.intervalDays, 12)
+checkEqual("Depois de De novo, Bom recomeça em 1 dia", relearned.intervalDays, 1)
 let againFloor = scheduled(Flashcard(front: "f", back: "b", intervalDays: 5,
                                      easeFactor: 1.4, repetitions: 2), .again)
 checkClose("De novo respeita ease mínima", againFloor.easeFactor, 1.3)
@@ -476,7 +476,7 @@ for _ in 0..<6 {
     }
 }
 checkEqual("padrão misto 30 revisões: lapsos por ciclo", mixed.lapses, 6)
-checkEqual("padrão misto preserva repetições no De novo", mixed.repetitions, 24)
+checkEqual("padrão misto zera repetições no De novo", mixed.repetitions, 0)
 checkEqual("padrão misto: nenhuma invariante quebrada", mixedViolations, 0)
 checkClose("padrão misto: ease desce até o piso", mixed.easeFactor, 1.3)
 
@@ -515,16 +515,17 @@ checkEqual("10x De novo: intervalo sempre 1 dia", againSim.intervalDays, 1)
 checkClose("10x De novo: ease no piso", againSim.easeFactor, 1.3)
 check("10x De novo: vence amanhã", againSim.dueDate > now)
 
-// Cartão maduro que falha: queda parcial e crescimento a partir dela.
+// Cartão maduro que falha: volta a 1 dia e reaprende do zero.
 var mature = Flashcard(front: "f", back: "b", intervalDays: 180,
                        easeFactor: 2.6, repetitions: 8, lapses: 0)
 mature = scheduled(mature, .again)
 checkEqual("maduro De novo: lapso", mature.lapses, 1)
-checkEqual("maduro De novo: 180 cai para 45", mature.intervalDays, 45)
+checkEqual("maduro De novo: 180 volta para 1", mature.intervalDays, 1)
+checkEqual("maduro De novo: repetições zeradas", mature.repetitions, 0)
 mature = scheduled(mature, .good)
-checkEqual("maduro reaprendendo: Bom cresce de 45", mature.intervalDays, 108)
+checkEqual("maduro reaprendendo: Bom = 1 dia", mature.intervalDays, 1)
 mature = scheduled(mature, .good)
-check("maduro reaprendendo: Bom segue crescendo", mature.intervalDays > 108)
+checkEqual("maduro reaprendendo: Bom = 3 dias", mature.intervalDays, 3)
 checkEqual("maduro reaprendendo: lapso preservado", mature.lapses, 1)
 
 // Matriz de estados x notas: preview = schedule e invariantes sempre valem.
@@ -1137,7 +1138,7 @@ check("auditoria: cartão órfão perde origem e página",
 
 // MARK: - Correções da auditoria (A1, A2, A3, B2, B4, B5, B6)
 
-// A1: minuto de leitura exige entrada recente; Pomodoro segue crédito cheio.
+// A1: minuto de leitura exige entrada recente; Pomodoro também (decisão do dono).
 check("A1 minuto com entrada recente conta",
       StudyLogic.shouldCreditMinute(idleSeconds: 30, appActive: true,
                                     pomodoroCounting: false, documentLoaded: true))
@@ -1159,6 +1160,43 @@ check("A1 minuto sem documento não conta",
 check("A1 ociosidade inválida não conta",
       !StudyLogic.shouldCreditMinute(idleSeconds: .nan, appActive: true,
                                      pomodoroCounting: false, documentLoaded: true))
+
+// Pomodoro ativo: só acumula tick com entrada recente (limiar 120s).
+checkEqual("pomodoro ativo: tick com entrada soma",
+           StudyLogic.pomodoroActiveSeconds(previous: 100, tickSeconds: 0.5, idleSeconds: 10),
+           100.5)
+checkEqual("pomodoro ativo: tick no limiar soma",
+           StudyLogic.pomodoroActiveSeconds(previous: 100, tickSeconds: 0.5, idleSeconds: 120),
+           100.5)
+checkEqual("pomodoro ativo: ocioso não soma",
+           StudyLogic.pomodoroActiveSeconds(previous: 100, tickSeconds: 0.5, idleSeconds: 300),
+           100)
+checkEqual("pomodoro ativo: ociosidade inválida não soma",
+           StudyLogic.pomodoroActiveSeconds(previous: 100, tickSeconds: 0.5, idleSeconds: .nan),
+           100)
+checkEqual("pomodoro ativo: salto de relógio limitado a 65s",
+           StudyLogic.pomodoroActiveSeconds(previous: 0, tickSeconds: 3600, idleSeconds: 0),
+           65)
+checkEqual("pomodoro ativo: tick negativo ignorado",
+           StudyLogic.pomodoroActiveSeconds(previous: 100, tickSeconds: -5, idleSeconds: 0),
+           100)
+// Sessão de 25 min com o dono presente só nos primeiros 10: credita 10.
+var activeSim = 0.0
+for minute in 0..<25 {
+    activeSim = StudyLogic.pomodoroActiveSeconds(
+        previous: activeSim, tickSeconds: 60,
+        idleSeconds: minute < 10 ? 30 : 600)
+}
+checkEqual("pomodoro ativo: 10 de 25 min presente credita 10",
+           StudyLogic.pomodoroActiveCreditMinutes(activeSeconds: activeSim, sessionMinutes: 25),
+           10)
+checkEqual("pomodoro ativo: crédito nunca passa da sessão",
+           StudyLogic.pomodoroActiveCreditMinutes(activeSeconds: 999_999, sessionMinutes: 25),
+           25)
+checkEqual("pomodoro ativo: menos de 1 min não credita",
+           StudyLogic.pomodoroActiveCreditMinutes(activeSeconds: 59, sessionMinutes: 25), 0)
+checkEqual("pomodoro ativo: tempo inválido não credita",
+           StudyLogic.pomodoroActiveCreditMinutes(activeSeconds: .nan, sessionMinutes: 25), 0)
 
 // A2: PDF que encolhe não destrói notas/marcadores/estudadas; voltar restaura.
 var shrinkBook = Book(title: "S", fileName: "s.pdf", path: "/tmp/s.pdf", totalPages: 100)
@@ -1258,20 +1296,20 @@ var undoRestored = undoGraded
 undoRestored = undoBase   // é assim que o desfazer restaura: snapshot inteiro
 checkEqual("B6 snapshot restaura o cartão exato", undoRestored, undoBase)
 
-// B6 (pedido do dono): queda parcial no De novo, sem resetar para 1 dia.
+// B6 (decisão do dono): De novo clássico, sem queda parcial — mesmo cartão
+// maduro volta em 1 dia, com repetições zeradas, e reaprende do zero.
 let mature60 = Flashcard(front: "f", back: "b", intervalDays: 60,
                          easeFactor: 2.5, repetitions: 6)
 let dropped60 = SpacedRepetition.schedule(card: mature60, grade: .again, now: now,
                                           calendar: utcCalendar)
-checkEqual("B6 cartão de 60 dias + De novo cai para ~15", dropped60.intervalDays, 15)
+checkEqual("B6 cartão de 60 dias + De novo volta em 1 dia", dropped60.intervalDays, 1)
+checkEqual("B6 De novo zera repetições do maduro", dropped60.repetitions, 0)
 let regrown = SpacedRepetition.schedule(card: dropped60, grade: .good, now: now,
                                         calendar: utcCalendar)
-check("B6 De novo → Bom cresce a partir do reduzido (\(regrown.intervalDays)d > 15d)",
-      regrown.intervalDays > 15)
+checkEqual("B6 De novo → Bom recomeça em 1 dia", regrown.intervalDays, 1)
 let regrownEasy = SpacedRepetition.schedule(card: dropped60, grade: .easy, now: now,
                                             calendar: utcCalendar)
-check("B6 De novo → Fácil cresce a partir do reduzido (\(regrownEasy.intervalDays)d > 15d)",
-      regrownEasy.intervalDays > regrown.intervalDays)
+checkEqual("B6 De novo → Fácil recomeça em 4 dias", regrownEasy.intervalDays, 4)
 for shortInterval in [1, 2] {
     let short = Flashcard(front: "f", back: "b", intervalDays: shortInterval,
                           repetitions: 2)

@@ -215,8 +215,8 @@ enum StudyLogic {
 
     /// O minuto de leitura só conta com entrada recente do usuário: deixar o
     /// PDF aberto e sair do computador não infla a meta nem a sequência.
-    /// (O Pomodoro é exceção de propósito: é um compromisso explícito de
-    /// foco e credita a sessão inteira — decisão do dono.)
+    /// (O Pomodoro segue a mesma regra por decisão do dono: só credita o
+    /// tempo com atividade recente, ver `pomodoroActiveSeconds`.)
     static func shouldCreditMinute(idleSeconds: Double,
                                    thresholdSeconds: Double = 120,
                                    appActive: Bool,
@@ -355,6 +355,31 @@ enum StudyLogic {
         let session = min(max(0, sessionMinutes), 1_000_000)
         let remaining = min(max(0, remainingSeconds), session * 60)
         return (session * 60 - remaining) / 60
+    }
+
+    /// Tempo ativo acumulado num tick do foco (decisão do dono: o Pomodoro
+    /// também exige atividade). O trecho entre ticks só soma se houve
+    /// entrada do usuário nos últimos `thresholdSeconds` (mesmo limiar de
+    /// 120s dos minutos de leitura); ocioso além disso não acumula nada.
+    /// Tick absurdo (relógio pulando, timer coalescido por muito tempo) é
+    /// limitado a 65s para não creditar um salto inteiro de uma vez.
+    static func pomodoroActiveSeconds(previous: Double,
+                                      tickSeconds: Double,
+                                      idleSeconds: Double,
+                                      thresholdSeconds: Double = 120) -> Double {
+        let base = previous.isFinite ? max(0, previous) : 0
+        guard idleSeconds.isFinite, idleSeconds <= thresholdSeconds,
+              tickSeconds.isFinite, tickSeconds > 0 else { return base }
+        return base + min(tickSeconds, 65)
+    }
+
+    /// Minutos inteiros creditáveis a partir do tempo ativo acumulado,
+    /// nunca acima da sessão de foco.
+    static func pomodoroActiveCreditMinutes(activeSeconds: Double,
+                                            sessionMinutes: Int) -> Int {
+        let session = min(max(0, sessionMinutes), 1_000_000)
+        guard activeSeconds.isFinite, activeSeconds > 0 else { return 0 }
+        return min(session, Int(activeSeconds / 60))
     }
 
     /// Ao salvar ajustes, só reinicia o relógio se a fase ainda não começou;

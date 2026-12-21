@@ -104,8 +104,8 @@ struct ReaderView: View {
         .onReceive(Self.minuteTimer) { _ in
             // Conta o minuto de leitura, sem dobrar com o Pomodoro em foco e
             // só com entrada recente do usuário: PDF aberto com o dono longe
-            // do computador não infla a meta. (O Pomodoro credita a sessão
-            // inteira de propósito: é um compromisso explícito de foco.)
+            // do computador não infla a meta. (O Pomodoro segue a mesma
+            // regra: só credita o tempo com atividade recente.)
             let pomodoroCounting = pomodoro.isRunning && pomodoro.phase == .focus
             if StudyLogic.shouldCreditMinute(
                 idleSeconds: Self.secondsSinceLastInput(),
