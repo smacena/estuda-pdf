@@ -122,7 +122,7 @@ final class PomodoroModel: ObservableObject {
 
     func skip() {
         syncRemaining()
-        finishPhase(countFocus: false)
+        finishPhase(countFocus: false, naturalEnd: false)
     }
 
     /// Credita o foco decorrido ao encerrar o app no meio da sessão.
@@ -144,12 +144,17 @@ final class PomodoroModel: ObservableObject {
     private func tick() {
         syncRemaining()
         if remainingSeconds == 0 {
-            finishPhase(countFocus: true)
+            finishPhase(countFocus: true, naturalEnd: true)
         }
     }
 
-    private func finishPhase(countFocus: Bool) {
-        NSSound(named: NSSound.Name("Glass"))?.play()
+    private func finishPhase(countFocus: Bool, naturalEnd: Bool) {
+        // Som só no término natural; pular manualmente não apita.
+        // O crédito é cheio de propósito (compromisso explícito de foco),
+        // mesmo sem entrada do usuário — diferente dos minutos de leitura.
+        if naturalEnd {
+            NSSound(named: NSSound.Name("Glass"))?.play()
+        }
         switch phase {
         case .focus:
             if countFocus {

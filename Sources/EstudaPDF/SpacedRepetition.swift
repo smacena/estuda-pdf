@@ -25,8 +25,10 @@ enum ReviewGrade: String, Codable, CaseIterable, Identifiable {
 /// arquivo de verdade no Linux e cobre cada nota e a sequência de intervalos.
 ///
 /// Regras:
-/// - **De novo**: volta na mesma sessão (intervalo 0), `repetitions` zera,
-///   facilidade cai 0,20 e conta um lapso se o cartão já tinha sido aprendido.
+/// - **De novo**: queda parcial — o intervalo cai para ~25% do anterior
+///   (mínimo 1 dia; cartão novo/curto volta em 1 dia), sem zerar as
+///   repetições, para Bom/Fácil seguintes crescerem a partir do valor
+///   reduzido. Facilidade cai 0,20 e conta um lapso se já tinha sido aprendido.
 /// - **Difícil**: intervalo curto (1 dia no cartão novo, depois ×1,2),
 ///   facilidade −0,15.
 /// - **Bom**: 1 dia, 3 dias, depois intervalo × facilidade.
@@ -51,7 +53,6 @@ enum SpacedRepetition {
     }
 
     /// Intervalo (em dias) que cada nota produziria, sem alterar o cartão.
-    /// Zero significa "de novo nesta sessão".
     static func previewIntervalDays(card: Flashcard, grade: ReviewGrade) -> Int {
         // Entradas saneadas: cartão vindo do disco sem passar pela
         // sanitização não pode quebrar as invariantes do agendador.
@@ -60,7 +61,8 @@ enum SpacedRepetition {
         let ease = clampedEase(card.easeFactor)
         switch grade {
         case .again:
-            return 0
+            // Queda parcial: 25% do intervalo anterior, mínimo 1 dia.
+            return clampedInterval(max(1, Int((Double(interval) * 0.25).rounded())))
         case .hard:
             if repetitions == 0 { return 1 }
             return clampedInterval(max(interval + 1, Int((Double(max(1, interval)) * 1.2).rounded())))
@@ -97,13 +99,15 @@ enum SpacedRepetition {
         result.lapses = min(100_000, max(0, card.lapses))
         switch grade {
         case .again:
-            if repetitions > 0 || card.intervalDays > 0 {
+            if repetitions > 0 {
                 result.lapses = min(100_000, result.lapses + 1)
             }
-            result.repetitions = 0
+            // Repetições preservadas: é o que faz Bom/Fácil crescerem a
+            // partir do intervalo reduzido em vez de resetar para 1/3 dias.
+            result.repetitions = repetitions
             result.easeFactor = max(minimumEaseFactor, ease - 0.20)
-            result.intervalDays = 0
-            result.dueDate = now
+            result.intervalDays = interval
+            result.dueDate = dueDate(intervalDays: interval, now: now, calendar: calendar)
         case .hard:
             result.repetitions = min(100_000, repetitions + 1)
             result.easeFactor = max(minimumEaseFactor, ease - 0.15)

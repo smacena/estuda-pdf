@@ -10,6 +10,16 @@ struct FlashcardsView: View {
     @State private var reviewedCount = 0
     @State private var revealed = false
     @State private var sessionStarted = false
+    /// Snapshot para desfazer a última nota (cartão, fila e contadores).
+    @State private var lastReview: LastReview?
+
+    private struct LastReview {
+        var previousCard: Flashcard
+        var queueBefore: [UUID]
+        var completedBefore: Set<UUID>
+        var reviewedCountBefore: Int
+        var dayKey: String
+    }
 
     @State private var searchText = ""
     @State private var bookFilter = "all"
@@ -60,6 +70,9 @@ struct FlashcardsView: View {
                             titleVisibility: .visible) {
             Button("Excluir", role: .destructive) {
                 if let cardToDelete {
+                    if lastReview?.previousCard.id == cardToDelete.id {
+                        lastReview = nil
+                    }
                     store.deleteFlashcard(id: cardToDelete.id)
                     if queue.contains(cardToDelete.id) {
                         // Não expõe a resposta do próximo cartão da fila.
@@ -85,7 +98,7 @@ struct FlashcardsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Flashcards")
                     .font(.largeTitle.weight(.bold))
-                Text("\(store.dueFlashcardCount) para revisar hoje • \(store.todayActivity.reviews) revisões feitas hoje • \(store.flashcards.count) cartões no total")
+                Text("\(store.dueFlashcardCount) para revisar hoje • \(store.todayActivity.reviews) revisões feitas hoje • \(store.data.flashcards.count) cartões no total")
                     .foregroundStyle(.secondary)
             }
             Spacer()
@@ -118,6 +131,7 @@ struct FlashcardsView: View {
                     }
                     .buttonStyle(.borderedProminent)
                 }
+                undoButton
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28)
@@ -150,7 +164,7 @@ struct FlashcardsView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Nada para revisar agora.")
                     .font(.headline)
-                Text(store.flashcards.isEmpty
+                Text(store.data.flashcards.isEmpty
                      ? "Crie um cartão aqui ou selecione um trecho num PDF e use \"Criar flashcard\" no leitor."
                      : "Volte amanhã: os próximos cartões vencem nos próximos dias.")
                     .foregroundStyle(.secondary)
@@ -176,6 +190,7 @@ struct FlashcardsView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
+                undoButton
                 Button("Encerrar sessão") {
                     queue = []
                 }
@@ -201,12 +216,12 @@ struct FlashcardsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 10) {
-                    ForEach(ReviewGrade.allCases) { grade in
+                    ForEach(Array(ReviewGrade.allCases.enumerated()), id: \.offset) { index, grade in
                         Button {
                             gradeCard(card, grade: grade)
                         } label: {
                             VStack(spacing: 2) {
-                                Text(grade.label)
+                                Text("\(index + 1) · \(grade.label)")
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(gradeTextColor(grade))
                                 Text(SpacedRepetition.intervalLabel(
@@ -223,17 +238,29 @@ struct FlashcardsView: View {
                             .contentShape(RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
+                        .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")),
+                                          modifiers: [])
+                        .help("Tecla \(index + 1)")
                     }
                 }
             } else {
-                Button {
-                    revealed = true
-                } label: {
-                    Label("Mostrar resposta", systemImage: "eye")
+                HStack(spacing: 10) {
+                    Button {
+                        revealed = true
+                    } label: {
+                        Label("Mostrar resposta", systemImage: "eye")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.space, modifiers: [])
+                    .help("Espaço ou Return revela a resposta")
+                    // Segundo botão invisível só para o Return também revelar.
+                    Button("") { revealed = true }
+                        .keyboardShortcut(.return, modifiers: [])
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut(.return, modifiers: .command)
             }
         }
         .padding(20)
@@ -259,7 +286,21 @@ struct FlashcardsView: View {
         }
     }
 
+    @ViewBuilder
+    private var undoButton: some View {
+        if lastReview != nil {
+            Button("Desfazer última") {
+                undoLastReview()
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
+            .keyboardShortcut("z", modifiers: .command)
+            .help("Desfaz a última nota (⌘Z)")
+        }
+    }
+
     private func startSession() {
+        lastReview = nil
         queue = store.dueFlashcards.map(\.id)
         initialCount = queue.count
         completedIDs = []
@@ -269,6 +310,11 @@ struct FlashcardsView: View {
     }
 
     private func gradeCard(_ card: Flashcard, grade: ReviewGrade) {
+        lastReview = LastReview(previousCard: card,
+                                queueBefore: queue,
+                                completedBefore: completedIDs,
+                                reviewedCountBefore: reviewedCount,
+                                dayKey: DayKey.today)
         store.reviewFlashcard(id: card.id, grade: grade)
         reviewedCount += 1
         if grade == .again {
@@ -278,6 +324,20 @@ struct FlashcardsView: View {
             completedIDs.insert(card.id)
         }
         advanceQueue()
+    }
+
+    private func undoLastReview() {
+        guard let lastReview else { return }
+        self.lastReview = nil
+        guard store.undoReview(previousCard: lastReview.previousCard,
+                               reviewedOn: lastReview.dayKey) else {
+            return
+        }
+        queue = lastReview.queueBefore
+        completedIDs = lastReview.completedBefore
+        reviewedCount = lastReview.reviewedCountBefore
+        sessionStarted = true
+        revealed = true
     }
 
     private func advanceQueue() {
@@ -330,7 +390,7 @@ struct FlashcardsView: View {
 
             let cards = filteredCards
             if cards.isEmpty {
-                Text(store.flashcards.isEmpty
+                Text(store.data.flashcards.isEmpty
                      ? "Nenhum cartão ainda."
                      : "Nenhum cartão bate com a busca/filtro.")
                     .foregroundStyle(.secondary)

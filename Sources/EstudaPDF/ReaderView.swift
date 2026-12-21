@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import CoreGraphics
 import Combine
 import UniformTypeIdentifiers
 
@@ -30,9 +31,20 @@ struct ReaderView: View {
     @State private var flashcardBackDraft = ""
     @State private var flashcardPageDraft: Int?
     @State private var reloadToken = 0
+    @State private var resolvedBookmarkStale = false
 
     // Estático para o timer não reiniciar a cada redesenho da tela.
     private static let minuteTimer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
+
+    /// Segundos desde a última entrada do usuário (teclado/mouse/trackpad)
+    /// na sessão inteira. `kCGAnyInputEventType` é o tipo "qualquer evento".
+    private static func secondsSinceLastInput() -> Double {
+        guard let anyInput = CGEventType(rawValue: UInt32.max) else {
+            return .infinity
+        }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState,
+                                                       eventType: anyInput)
+    }
 
     enum InspectorTab: String, CaseIterable, Identifiable {
         case outline = "Índice"
@@ -90,9 +102,16 @@ struct ReaderView: View {
             }
         }
         .onReceive(Self.minuteTimer) { _ in
-            // Conta o minuto de leitura, sem dobrar com o Pomodoro em foco.
+            // Conta o minuto de leitura, sem dobrar com o Pomodoro em foco e
+            // só com entrada recente do usuário: PDF aberto com o dono longe
+            // do computador não infla a meta. (O Pomodoro credita a sessão
+            // inteira de propósito: é um compromisso explícito de foco.)
             let pomodoroCounting = pomodoro.isRunning && pomodoro.phase == .focus
-            if NSApp.isActive && !pomodoroCounting && resolvedURL != nil && controller.documentLoaded {
+            if StudyLogic.shouldCreditMinute(
+                idleSeconds: Self.secondsSinceLastInput(),
+                appActive: NSApp.isActive,
+                pomodoroCounting: pomodoroCounting,
+                documentLoaded: resolvedURL != nil && controller.documentLoaded) {
                 store.addMinutes(1)
             }
         }
@@ -108,12 +127,13 @@ struct ReaderView: View {
                       allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 stopAccessing()
-                if store.relinkBook(id: bookID, to: url) {
-                    // Mesmo caminho com arquivo corrigido também recarrega.
-                    reloadToken += 1
-                    openResolvedFile()
-                } else {
-                    relinkFailed = true
+                store.relinkBook(id: bookID, to: url) { success in
+                    if success {
+                        // Mesmo caminho com arquivo corrigido também recarrega.
+                        reloadToken += 1
+                    } else {
+                        relinkFailed = true
+                    }
                     openResolvedFile()
                 }
             }
@@ -151,9 +171,17 @@ struct ReaderView: View {
                 header(book: book)
                 Divider()
                 ZStack {
-                    PDFKitView(url: url, initialPage: initialPage, controller: controller) { page in
-                        handlePageChange(page)
-                    }
+                    PDFKitView(url: url, initialPage: initialPage, controller: controller,
+                               onPageChange: { page in
+                                   handlePageChange(page)
+                               },
+                               onDocumentLoaded: { pageCount in
+                                   // Total real do documento já aberto: sem reler o arquivo.
+                                   store.refreshResolvedFile(
+                                       id: bookID, url: url,
+                                       bookmarkIsStale: resolvedBookmarkStale,
+                                       knownTotalPages: pageCount)
+                               })
                     .id("\(url.path)-\(reloadToken)")
 
                     if let message = controller.loadErrorMessage {
@@ -441,7 +469,7 @@ struct ReaderView: View {
 
     private func bookmarkList(book: Book) -> some View {
         VStack(spacing: 0) {
-            if book.bookmarks.isEmpty {
+            if book.visibleBookmarks.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "bookmark")
                         .font(.title2)
@@ -455,7 +483,7 @@ struct ReaderView: View {
                 .padding()
             } else {
                 List {
-                    ForEach(book.bookmarks) { bookmark in
+                    ForEach(book.visibleBookmarks) { bookmark in
                         HStack {
                             Button {
                                 controller.goTo(page: bookmark.page)
@@ -507,11 +535,11 @@ struct ReaderView: View {
                 .keyboardShortcut("s", modifiers: .command)
             }
 
-            if !book.notes.isEmpty {
+            if !book.visibleNotes.isEmpty {
                 Divider()
                 Text("Todas as notas")
                     .font(.subheadline.weight(.semibold))
-                List(book.notes) { note in
+                List(book.visibleNotes) { note in
                     Button {
                         controller.goTo(page: note.page)
                     } label: {
@@ -540,7 +568,7 @@ struct ReaderView: View {
                 Text("Leitura")
                     .font(.subheadline.weight(.semibold))
                 ThinProgressBar(fraction: book.readingProgress)
-                Text("Até a página \(book.furthestPage + 1) de \(book.totalPages) (\(Int(book.readingProgress * 100))%)")
+                Text("Até a página \(min(book.furthestPage + 1, max(book.totalPages, 1))) de \(book.totalPages) (\(Int(book.readingProgress * 100))%)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -549,7 +577,7 @@ struct ReaderView: View {
                 Text("Estudado")
                     .font(.subheadline.weight(.semibold))
                 ThinProgressBar(fraction: book.studiedProgress)
-                Text("\(book.studiedPages.count) páginas marcadas (\(Int(book.studiedProgress * 100))%)")
+                Text("\(book.visibleStudiedCount) páginas marcadas (\(Int(book.studiedProgress * 100))%)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -677,7 +705,10 @@ struct ReaderView: View {
             return
         }
         resolvedURL = resolved.url
+        resolvedBookmarkStale = resolved.bookmarkIsStale
         isAccessing = resolved.url.startAccessingSecurityScopedResource()
+        // Caminho/bookmark agora; o total de páginas chega do documento
+        // aberto no leitor (onDocumentLoaded), sem ler o arquivo de novo.
         store.refreshResolvedFile(id: bookID, url: resolved.url,
                                   bookmarkIsStale: resolved.bookmarkIsStale)
     }

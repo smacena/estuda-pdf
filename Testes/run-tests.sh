@@ -69,16 +69,27 @@ else
 fi
 
 # Argumento inválido e argumentos demais devem falhar com uso, sem compilar.
-if ./criar-app.sh errado >/dev/null 2>&1; then
-  echo "FALHOU: criar-app.sh aceitou argumento inválido"
+# Chama via bash e exige o código exato do erro de argumento (1): sem isso,
+# um "Permission denied" (126, arquivo sem +x no git) passava como rejeição
+# sem exercitar o script.
+set +e
+bash ./criar-app.sh errado >/dev/null 2>&1
+code=$?
+set -e
+if [ "$code" -ne 1 ]; then
+  echo "FALHOU: criar-app.sh errado saiu com $code, esperado 1"
   exit 1
 fi
-echo "argumento inválido rejeitado"
-if ./criar-app.sh instalar extra >/dev/null 2>&1; then
-  echo "FALHOU: criar-app.sh aceitou argumentos demais"
+echo "argumento inválido rejeitado (código 1)"
+set +e
+bash ./criar-app.sh instalar extra >/dev/null 2>&1
+code=$?
+set -e
+if [ "$code" -ne 1 ]; then
+  echo "FALHOU: criar-app.sh com argumentos demais saiu com $code, esperado 1"
   exit 1
 fi
-echo "argumentos demais rejeitados"
+echo "argumentos demais rejeitados (código 1)"
 
 if [ $# -ge 1 ]; then
   echo ""

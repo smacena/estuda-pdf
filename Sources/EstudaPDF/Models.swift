@@ -141,9 +141,29 @@ struct Book: Identifiable, Codable, Equatable {
                             denominator: totalPages)
     }
 
+    /// Páginas estudadas que existem no arquivo atual. Itens além do total
+    /// (PDF substituído por edição mais curta) ficam guardados, mas fora da
+    /// contagem, para o progresso nunca passar de 100%.
+    var visibleStudiedCount: Int {
+        guard totalPages > 0 else { return studiedPages.count }
+        return studiedPages.reduce(0) { $0 + ($1 < totalPages ? 1 : 0) }
+    }
+
+    /// Marcadores dentro do arquivo atual (os demais ficam guardados).
+    var visibleBookmarks: [BookmarkItem] {
+        guard totalPages > 0 else { return bookmarks }
+        return bookmarks.filter { $0.page < totalPages }
+    }
+
+    /// Notas dentro do arquivo atual (as demais ficam guardadas).
+    var visibleNotes: [PageNote] {
+        guard totalPages > 0 else { return notes }
+        return notes.filter { $0.page < totalPages }
+    }
+
     /// Progresso de estudo (páginas marcadas), 0...1
     var studiedProgress: Double {
-        StudyLogic.progress(numerator: studiedPages.count, denominator: totalPages)
+        StudyLogic.progress(numerator: visibleStudiedCount, denominator: totalPages)
     }
 
     func isStudied(_ page: Int) -> Bool {
@@ -298,16 +318,12 @@ struct LibraryData: Codable {
 }
 
 enum DayKey {
-    static func formatter(calendar: Calendar = .current) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = calendar.timeZone
-        return formatter
-    }
-
+    /// Chave "yyyy-MM-dd" no fuso do calendário, sem criar DateFormatter a
+    /// cada chamada (isto roda várias vezes por renderização).
     static func string(for date: Date, calendar: Calendar = .current) -> String {
-        formatter(calendar: calendar).string(from: date)
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d",
+                      parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
     static var today: String { string(for: Date()) }

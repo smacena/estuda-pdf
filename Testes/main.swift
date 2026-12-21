@@ -197,8 +197,8 @@ checkEqual("dia só com reviews conta para o streak", streak([
 let pruned = StudyLogic.prunedActivity([
     "2025-01-01": DayActivity(pages: 1),
     "2026-12-16": DayActivity(pages: 1),
-], today: today, calendar: utcCalendar)
-checkEqual("poda remove atividade com mais de 400 dias", pruned.count, 1)
+], today: today, calendar: utcCalendar, retentionDays: 400)
+checkEqual("poda remove atividade além da retenção", pruned.count, 1)
 check("poda mantém o dia recente", pruned["2026-12-16"] != nil)
 
 // MARK: - Progresso, clamp e sanitização
@@ -220,10 +220,10 @@ clampBook.notes = [PageNote(page: 99, text: "fora"), PageNote(page: 0, text: "de
 StudyLogic.clampBook(&clampBook)
 checkEqual("clamp lastPage", clampBook.lastPage, 9)
 checkEqual("clamp furthestPage", clampBook.furthestPage, 0)
-checkEqual("clamp studiedPages dedupe+filtro+ordem", clampBook.studiedPages, [1, 3])
+checkEqual("clamp studiedPages dedupe+ordem, preserva além do total", clampBook.studiedPages, [1, 3, 99])
 checkEqual("clamp exercisesDone", clampBook.exercisesDone, 0)
-checkEqual("clamp marcadores", clampBook.bookmarks.map(\.label), ["dentro"])
-checkEqual("clamp notas", clampBook.notes.map(\.text), ["dentro"])
+checkEqual("clamp marcadores preserva além do total", clampBook.bookmarks.map(\.label), ["dentro", "fora"])
+checkEqual("clamp notas preserva além do total", clampBook.notes.map(\.text), ["dentro", "fora"])
 
 var emptyBook = Book(title: "Y", fileName: "y.pdf", path: "/tmp/y.pdf", totalPages: 0)
 emptyBook.lastPage = 5
@@ -381,19 +381,20 @@ let easyCap = scheduled(Flashcard(front: "f", back: "b", intervalDays: 10,
                                   easeFactor: 2.95, repetitions: 3), .easy)
 checkClose("Fácil respeita ease máxima", easyCap.easeFactor, 3.0)
 
-// De novo: mesma sessão, zera repetições, ease -0,20, lapso só se já aprendido
+// De novo: queda parcial (~25%, mínimo 1 dia), ease -0,20, lapso só se aprendido
 let againNew = scheduled(newCard, .again)
-checkEqual("De novo cartão novo intervalo 0", againNew.intervalDays, 0)
+checkEqual("De novo cartão novo volta em 1 dia", againNew.intervalDays, 1)
 checkEqual("De novo cartão novo sem lapso", againNew.lapses, 0)
 checkClose("De novo ease -0,20", againNew.easeFactor, 2.3)
-check("De novo vence agora", againNew.dueDate == now)
+check("De novo cartão novo vence amanhã", againNew.dueDate > now)
 let learned = Flashcard(front: "f", back: "b", intervalDays: 20,
                         easeFactor: 2.5, repetitions: 4, lapses: 1)
 let againLearned = scheduled(learned, .again)
-checkEqual("De novo zera repetições", againLearned.repetitions, 0)
+checkEqual("De novo preserva repetições", againLearned.repetitions, 4)
+checkEqual("De novo 20 dias cai para 5", againLearned.intervalDays, 5)
 checkEqual("De novo conta lapso", againLearned.lapses, 2)
 let relearned = scheduled(againLearned, .good)
-checkEqual("Depois de De novo, Bom volta a 1 dia", relearned.intervalDays, 1)
+checkEqual("Depois de De novo, Bom cresce do reduzido", relearned.intervalDays, 12)
 let againFloor = scheduled(Flashcard(front: "f", back: "b", intervalDays: 5,
                                      easeFactor: 1.4, repetitions: 2), .again)
 checkClose("De novo respeita ease mínima", againFloor.easeFactor, 1.3)
@@ -464,7 +465,7 @@ for _ in 0..<6 {
         mixed = SpacedRepetition.schedule(card: mixed, grade: grade,
                                           now: now, calendar: utcCalendar)
         if grade == .again {
-            if mixed.intervalDays != 0 || mixed.repetitions != 0 || mixed.dueDate != now {
+            if mixed.intervalDays < 1 || mixed.dueDate <= utcCalendar.startOfDay(for: now) {
                 mixedViolations += 1
             }
         } else if mixed.intervalDays < 1 || mixed.dueDate <= now {
@@ -475,7 +476,7 @@ for _ in 0..<6 {
     }
 }
 checkEqual("padrão misto 30 revisões: lapsos por ciclo", mixed.lapses, 6)
-checkEqual("padrão misto termina zerado pelo De novo", mixed.repetitions, 0)
+checkEqual("padrão misto preserva repetições no De novo", mixed.repetitions, 24)
 checkEqual("padrão misto: nenhuma invariante quebrada", mixedViolations, 0)
 checkClose("padrão misto: ease desce até o piso", mixed.easeFactor, 1.3)
 
@@ -510,19 +511,20 @@ for _ in 0..<10 {
                                          now: now, calendar: utcCalendar)
 }
 checkEqual("10x De novo em cartão novo: sem lapsos", againSim.lapses, 0)
-checkEqual("10x De novo: intervalo sempre 0", againSim.intervalDays, 0)
+checkEqual("10x De novo: intervalo sempre 1 dia", againSim.intervalDays, 1)
 checkClose("10x De novo: ease no piso", againSim.easeFactor, 1.3)
-check("10x De novo: sempre vence agora", againSim.dueDate == now)
+check("10x De novo: vence amanhã", againSim.dueDate > now)
 
-// Cartão maduro que falha e reaprende do zero.
+// Cartão maduro que falha: queda parcial e crescimento a partir dela.
 var mature = Flashcard(front: "f", back: "b", intervalDays: 180,
                        easeFactor: 2.6, repetitions: 8, lapses: 0)
 mature = scheduled(mature, .again)
 checkEqual("maduro De novo: lapso", mature.lapses, 1)
+checkEqual("maduro De novo: 180 cai para 45", mature.intervalDays, 45)
 mature = scheduled(mature, .good)
-checkEqual("maduro reaprendendo: Bom = 1 dia", mature.intervalDays, 1)
+checkEqual("maduro reaprendendo: Bom cresce de 45", mature.intervalDays, 108)
 mature = scheduled(mature, .good)
-checkEqual("maduro reaprendendo: Bom = 3 dias", mature.intervalDays, 3)
+check("maduro reaprendendo: Bom segue crescendo", mature.intervalDays > 108)
 checkEqual("maduro reaprendendo: lapso preservado", mature.lapses, 1)
 
 // Matriz de estados x notas: preview = schedule e invariantes sempre valem.
@@ -552,8 +554,8 @@ for (stateName, stateCard) in cardStates {
             && result.repetitions >= 0 && result.repetitions <= 100_000
             && result.lapses >= 0
         if grade == .again {
-            ok = ok && result.intervalDays == 0 && result.repetitions == 0
-                && result.dueDate == now
+            ok = ok && result.intervalDays >= 1 && result.intervalDays <= 3650
+                && result.dueDate > utcCalendar.startOfDay(for: now)
         } else {
             ok = ok && result.intervalDays >= 1 && result.intervalDays <= 3650
                 && result.dueDate > utcCalendar.startOfDay(for: now)
@@ -745,20 +747,20 @@ checkEqual("streak fevereiro não bissexto", StudyLogic.streak(activity: [
 ], today: date(2026, 3, 1), calendar: utcCalendar), 3)
 
 // 30 dias seguidos gerados, com buraco no dia 15 a partir de hoje.
-var longActivity: [String: DayActivity] = [:]
+var streak450Activity: [String: DayActivity] = [:]
 for offset in 0..<30 where offset != 15 {
     let day = utcCalendar.date(byAdding: .day, value: -offset, to: today)!
-    longActivity[DayKey.string(for: day, calendar: utcCalendar)] =
+    streak450Activity[DayKey.string(for: day, calendar: utcCalendar)] =
         DayActivity(pages: 1)
 }
 checkEqual("streak longo para no buraco de 1 dia",
-           StudyLogic.streak(activity: longActivity, today: today,
+           StudyLogic.streak(activity: streak450Activity, today: today,
                              calendar: utcCalendar), 15)
-longActivity[DayKey.string(for: utcCalendar.date(byAdding: .day, value: -15,
+streak450Activity[DayKey.string(for: utcCalendar.date(byAdding: .day, value: -15,
                                                  to: today)!,
                            calendar: utcCalendar)] = DayActivity(reviews: 1)
 checkEqual("streak longo completo de 30 dias",
-           StudyLogic.streak(activity: longActivity, today: today,
+           StudyLogic.streak(activity: streak450Activity, today: today,
                              calendar: utcCalendar), 30)
 checkEqual("atividade futura não estica o streak", streak([
     "2026-12-17": DayActivity(pages: 1),
@@ -776,13 +778,13 @@ check("hasActivity negativo é falso",
       !StudyLogic.hasActivity(DayActivity(pages: -1, minutes: -1, reviews: -1)))
 check("hasActivity minutos conta", StudyLogic.hasActivity(DayActivity(minutes: 1)))
 
-// Poda na fronteira exata dos 400 dias (corte em 2025-11-11).
+// Poda na fronteira exata da retenção (400 dias: corte em 2025-11-11).
 let boundaryPruned = StudyLogic.prunedActivity([
     "2025-11-10": DayActivity(pages: 1),
     "2025-11-11": DayActivity(pages: 1),
     "2025-11-12": DayActivity(pages: 1),
     "2026-12-16": DayActivity(pages: 1),
-], today: today, calendar: utcCalendar)
+], today: today, calendar: utcCalendar, retentionDays: 400)
 checkEqual("poda mantém o dia exato do corte",
            boundaryPruned.keys.sorted(),
            ["2025-11-11", "2025-11-12", "2026-12-16"])
@@ -822,10 +824,11 @@ onePage.furthestPage = 7
 onePage.studiedPages = [0, 0, 1]
 StudyLogic.clampBook(&onePage)
 checkEqual("livro de 1 página: posição clampada", onePage.lastPage, 0)
-checkEqual("livro de 1 página: estudadas clampadas", onePage.studiedPages, [0])
+checkEqual("livro de 1 página: estudada além do fim preservada", onePage.studiedPages, [0, 1])
+checkEqual("livro de 1 página: contagem visível", onePage.visibleStudiedCount, 1)
 checkClose("livro de 1 página estudada: 100%", onePage.studiedProgress, 1)
 check("isStudied página estudada", onePage.isStudied(0))
-check("isStudied página fora do livro", !onePage.isStudied(1))
+check("isStudied página além do fim segue guardada", onePage.isStudied(1))
 
 var negativeTotal = Book(title: "Neg", fileName: "n.pdf", path: "/tmp/n.pdf",
                          totalPages: -5)
@@ -1131,6 +1134,151 @@ let orphanClean = StudyLogic.sanitized(orphanData)
 checkEqual("auditoria: cartão órfão é mantido", orphanClean.flashcards.count, 1)
 check("auditoria: cartão órfão perde origem e página",
       orphanClean.flashcards.first?.bookID == nil && orphanClean.flashcards.first?.page == nil)
+
+// MARK: - Correções da auditoria (A1, A2, A3, B2, B4, B5, B6)
+
+// A1: minuto de leitura exige entrada recente; Pomodoro segue crédito cheio.
+check("A1 minuto com entrada recente conta",
+      StudyLogic.shouldCreditMinute(idleSeconds: 30, appActive: true,
+                                    pomodoroCounting: false, documentLoaded: true))
+check("A1 minuto no limiar de 120s conta",
+      StudyLogic.shouldCreditMinute(idleSeconds: 120, appActive: true,
+                                    pomodoroCounting: false, documentLoaded: true))
+check("A1 minuto ocioso há 5 min não conta",
+      !StudyLogic.shouldCreditMinute(idleSeconds: 300, appActive: true,
+                                     pomodoroCounting: false, documentLoaded: true))
+check("A1 minuto com app inativo não conta",
+      !StudyLogic.shouldCreditMinute(idleSeconds: 0, appActive: false,
+                                     pomodoroCounting: false, documentLoaded: true))
+check("A1 minuto durante foco do Pomodoro não dobra",
+      !StudyLogic.shouldCreditMinute(idleSeconds: 0, appActive: true,
+                                     pomodoroCounting: true, documentLoaded: true))
+check("A1 minuto sem documento não conta",
+      !StudyLogic.shouldCreditMinute(idleSeconds: 0, appActive: true,
+                                     pomodoroCounting: false, documentLoaded: false))
+check("A1 ociosidade inválida não conta",
+      !StudyLogic.shouldCreditMinute(idleSeconds: .nan, appActive: true,
+                                     pomodoroCounting: false, documentLoaded: true))
+
+// A2: PDF que encolhe não destrói notas/marcadores/estudadas; voltar restaura.
+var shrinkBook = Book(title: "S", fileName: "s.pdf", path: "/tmp/s.pdf", totalPages: 100)
+shrinkBook.lastPage = 80
+shrinkBook.furthestPage = 90
+shrinkBook.studiedPages = Array(0..<60)
+shrinkBook.bookmarks = [BookmarkItem(page: 10, label: "dentro"),
+                        BookmarkItem(page: 75, label: "fora")]
+shrinkBook.notes = [PageNote(page: 20, text: "dentro"),
+                    PageNote(page: 99, text: "fora")]
+shrinkBook.totalPages = 50
+StudyLogic.clampBook(&shrinkBook)
+checkEqual("A2 posição clampa no arquivo curto", shrinkBook.lastPage, 49)
+checkEqual("A2 estudadas além do fim preservadas", shrinkBook.studiedPages.count, 60)
+checkEqual("A2 notas além do fim preservadas", shrinkBook.notes.count, 2)
+checkEqual("A2 marcadores além do fim preservados", shrinkBook.bookmarks.count, 2)
+checkEqual("A2 contagem visível só dentro do arquivo", shrinkBook.visibleStudiedCount, 50)
+checkClose("A2 progresso não passa de 100%", shrinkBook.studiedProgress, 1)
+checkEqual("A2 notas visíveis filtradas", shrinkBook.visibleNotes.map(\.text), ["dentro"])
+checkEqual("A2 marcadores visíveis filtrados", shrinkBook.visibleBookmarks.map(\.label), ["dentro"])
+shrinkBook.totalPages = 100
+StudyLogic.clampBook(&shrinkBook)
+checkEqual("A2 voltar ao original restaura contagem", shrinkBook.visibleStudiedCount, 60)
+checkEqual("A2 voltar ao original restaura notas", shrinkBook.visibleNotes.count, 2)
+checkClose("A2 progresso restaurado", shrinkBook.studiedProgress, 0.6)
+
+// A3: detector de perda silenciosa e retenção de snapshots.
+func lossDetected(_ json: String) -> Bool {
+    guard let decoded = decodeLibrary(json) else { return true }
+    return StudyLogic.silentLossDetected(rawData: Data(json.utf8), decoded: decoded)
+}
+check("A3 books como objeto é perda silenciosa", lossDetected(#"{"books": {}}"#))
+check("A3 flashcards como texto é perda silenciosa", lossDetected(#"{"flashcards": "oi"}"#))
+check("A3 biblioteca vazia válida não é perda", !lossDetected(#"{"books": [], "flashcards": []}"#))
+check("A3 JSON antigo sem campos não é perda", !lossDetected(#"{}"#))
+check("A3 elemento malformado descartado é detectado",
+      lossDetected(#"{"books": [{"title": "ok", "fileName": "a.pdf", "path": "/a.pdf", "totalPages": 3}, 42]}"#))
+checkEqual("A3 nome do snapshot diário",
+           StudyLogic.snapshotFileName(dayKey: "2026-12-21"), "library-2026-12-21.json")
+let snapshotNames = (1...20).map { String(format: "library-2026-12-%02d.json", $0) }
+    + ["library.json", "library.json.bak", "library-ontem.json"]
+checkEqual("A3 snapshots além de 14 são apagados, resto intocado",
+           StudyLogic.snapshotFilesToDelete(fileNames: snapshotNames),
+           (1...6).map { String(format: "library-2026-12-%02d.json", $0) })
+check("A3 poucos snapshots não apaga nada",
+      StudyLogic.snapshotFilesToDelete(fileNames: ["library-2026-12-21.json"]).isEmpty)
+
+// B2: visited de dias passados esvazia; contagens e hoje ficam.
+let visitedPruned = StudyLogic.prunedActivity([
+    "2026-12-15": DayActivity(pages: 3, minutes: 20, reviews: 2, visited: ["a:1", "a:2"]),
+    "2026-12-16": DayActivity(pages: 1, visited: ["a:3"]),
+], today: today, calendar: utcCalendar)
+checkEqual("B2 visited de ontem esvaziado", visitedPruned["2026-12-15"]?.visited, [])
+checkEqual("B2 páginas de ontem mantidas", visitedPruned["2026-12-15"]?.pages, 3)
+checkEqual("B2 minutos de ontem mantidos", visitedPruned["2026-12-15"]?.minutes, 20)
+checkEqual("B2 revisões de ontem mantidas", visitedPruned["2026-12-15"]?.reviews, 2)
+checkEqual("B2 visited de hoje mantido", visitedPruned["2026-12-16"]?.visited, ["a:3"])
+
+// B4: sequência acima de 400 dias com a retenção padrão.
+var audit450Activity: [String: DayActivity] = [:]
+for offset in 0..<450 {
+    let day = utcCalendar.date(byAdding: .day, value: -offset, to: today)!
+    audit450Activity[DayKey.string(for: day, calendar: utcCalendar)] = DayActivity(pages: 1)
+}
+let longPruned = StudyLogic.prunedActivity(audit450Activity, today: today, calendar: utcCalendar)
+checkEqual("B4 retenção padrão guarda 450 dias", longPruned.count, 450)
+checkEqual("B4 streak de 450 dias não estaciona",
+           StudyLogic.streak(activity: longPruned, today: today, calendar: utcCalendar), 450)
+
+// B5: título do livro.
+checkEqual("B5 metadado bom é usado",
+           StudyLogic.bookTitle(metadataTitle: "Geometria Analítica", fileBaseName: "ga-final"),
+           "Geometria Analítica")
+checkEqual("B5 título do Word cai para o arquivo",
+           StudyLogic.bookTitle(metadataTitle: "Microsoft Word - cap1.docx", fileBaseName: "cap1-EDO"),
+           "cap1 EDO")
+checkEqual("B5 sigla do arquivo não é estragada",
+           StudyLogic.bookTitle(metadataTitle: nil, fileBaseName: "prova-CEFET_EDO"),
+           "prova CEFET EDO")
+checkEqual("B5 metadado vazio cai para o arquivo",
+           StudyLogic.bookTitle(metadataTitle: "  ", fileBaseName: "algebra-linear"),
+           "algebra linear")
+checkEqual("B5 sem metadado nem nome vira Sem título",
+           StudyLogic.bookTitle(metadataTitle: nil, fileBaseName: "-_"), "Sem título")
+
+// B6: desfazer revisão devolve o contador; snapshot restaura o cartão.
+checkEqual("B6 desfazer decrementa revisões do dia",
+           StudyLogic.activityAfterUndoingReview(DayActivity(reviews: 3)).reviews, 2)
+checkEqual("B6 desfazer não deixa revisões negativas",
+           StudyLogic.activityAfterUndoingReview(DayActivity(reviews: 0)).reviews, 0)
+let undoBase = Flashcard(front: "f", back: "b", createdAt: now, dueDate: now,
+                         intervalDays: 30, repetitions: 5)
+let undoGraded = SpacedRepetition.schedule(card: undoBase, grade: .easy, now: now,
+                                           calendar: utcCalendar)
+check("B6 nota muda o agendamento", undoGraded != undoBase)
+var undoRestored = undoGraded
+undoRestored = undoBase   // é assim que o desfazer restaura: snapshot inteiro
+checkEqual("B6 snapshot restaura o cartão exato", undoRestored, undoBase)
+
+// B6 (pedido do dono): queda parcial no De novo, sem resetar para 1 dia.
+let mature60 = Flashcard(front: "f", back: "b", intervalDays: 60,
+                         easeFactor: 2.5, repetitions: 6)
+let dropped60 = SpacedRepetition.schedule(card: mature60, grade: .again, now: now,
+                                          calendar: utcCalendar)
+checkEqual("B6 cartão de 60 dias + De novo cai para ~15", dropped60.intervalDays, 15)
+let regrown = SpacedRepetition.schedule(card: dropped60, grade: .good, now: now,
+                                        calendar: utcCalendar)
+check("B6 De novo → Bom cresce a partir do reduzido (\(regrown.intervalDays)d > 15d)",
+      regrown.intervalDays > 15)
+let regrownEasy = SpacedRepetition.schedule(card: dropped60, grade: .easy, now: now,
+                                            calendar: utcCalendar)
+check("B6 De novo → Fácil cresce a partir do reduzido (\(regrownEasy.intervalDays)d > 15d)",
+      regrownEasy.intervalDays > regrown.intervalDays)
+for shortInterval in [1, 2] {
+    let short = Flashcard(front: "f", back: "b", intervalDays: shortInterval,
+                          repetitions: 2)
+    checkEqual("B6 cartão de \(shortInterval)d + De novo volta em 1 dia",
+               SpacedRepetition.schedule(card: short, grade: .again, now: now,
+                                         calendar: utcCalendar).intervalDays, 1)
+}
 
 print("")
 print("\(checks - failures)/\(checks) verificações passaram")

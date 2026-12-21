@@ -299,6 +299,9 @@ struct PDFKitView: NSViewRepresentable {
     let initialPage: Int
     let controller: ReaderController
     let onPageChange: (Int) -> Void
+    /// Avisa o total de páginas do documento já aberto, para o store não
+    /// precisar reler o arquivo só para conferir o total.
+    let onDocumentLoaded: (Int) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onPageChange: onPageChange, controller: controller)
@@ -346,6 +349,7 @@ struct PDFKitView: NSViewRepresentable {
         let page = min(max(initialPage, 0), document.pageCount - 1)
         DispatchQueue.main.async {
             controller.finishLoading(document: document, view: view)
+            onDocumentLoaded(document.pageCount)
             controller.goTo(page: page)
             onPageChange(page)
         }

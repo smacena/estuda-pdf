@@ -2,12 +2,20 @@ import Foundation
 import Combine
 import PDFKit
 import AppKit
+import OSLog
 
 /// Guarda a biblioteca, o progresso e a atividade diária.
 /// Tudo fica num único JSON em ~/Library/Application Support/EstudaPDF/library.json
 final class LibraryStore: ObservableObject {
     @Published private(set) var data: LibraryData
     @Published var lastSaveError: String?
+    /// True enquanto PDFs importados são lidos fora da thread principal.
+    @Published private(set) var isImporting = false
+
+    /// Falhas antes engolidas por `try?` (bookmark, backup, permissões)
+    /// vão para o log do sistema, para dar para diagnosticar depois.
+    private static let logger = Logger(subsystem: "com.sandro.estudapdf",
+                                       category: "LibraryStore")
 
     private var thumbnailCache: [UUID: NSImage] = [:]
     private var failedThumbnails: Set<UUID> = []
@@ -61,35 +69,53 @@ final class LibraryStore: ObservableObject {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         if let decoded = try? decoder.decode(LibraryData.self, from: raw) {
+            if StudyLogic.silentLossDetected(rawData: raw, decoded: decoded) {
+                // O decoder tolerante descartou algo (campo com tipo errado):
+                // preserva o original antes de qualquer save e avisa, em vez
+                // de sobrescrever em silêncio. O que decodificou é aproveitado.
+                let backup = preserveCorruptCopy(raw: raw)
+                lastSaveError = "Parte dos seus dados salvos estava ilegível e pode ter sido descartada. Guardei o arquivo original em \(backup.lastPathComponent)."
+            }
             data = StudyLogic.sanitized(decoded)
             pruneOldActivity()
         } else {
-            // Preserva o arquivo ilegível antes que qualquer save() o sobrescreva,
-            // sem apagar um backup anterior.
-            var backup = fileURL.appendingPathExtension("corrompido")
-            if FileManager.default.fileExists(atPath: backup.path) {
-                let stamp = Int(Date().timeIntervalSince1970)
-                backup = fileURL.appendingPathExtension("corrompido-\(stamp)")
-            }
-            try? raw.write(to: backup)
+            let backup = preserveCorruptCopy(raw: raw)
             lastSaveError = "Não consegui ler seus dados salvos. Guardei uma cópia em \(backup.lastPathComponent) e comecei uma biblioteca nova."
         }
     }
 
-    private func preserveUnreadableFile() {
+    /// Guarda cópia `.corrompido` (sem apagar uma anterior), com a mesma
+    /// permissão 0600 do library.json: contém notas pessoais.
+    @discardableResult
+    private func preserveCorruptCopy(raw: Data?) -> URL {
         var backup = fileURL.appendingPathExtension("corrompido")
         if FileManager.default.fileExists(atPath: backup.path) {
             let stamp = Int(Date().timeIntervalSince1970)
             backup = fileURL.appendingPathExtension("corrompido-\(stamp)")
         }
-        try? FileManager.default.copyItem(at: fileURL, to: backup)
+        do {
+            if let raw {
+                try raw.write(to: backup)
+            } else {
+                try FileManager.default.copyItem(at: fileURL, to: backup)
+            }
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: backup.path)
+        } catch {
+            Self.logger.error("Falha ao preservar cópia corrompida: \(error.localizedDescription, privacy: .public)")
+        }
+        return backup
     }
 
-    /// Remove atividade com mais de ~400 dias para o JSON não crescer sem limite.
-    /// As chaves são "yyyy-MM-dd", então a comparação de texto equivale à de data.
+    private func preserveUnreadableFile() {
+        preserveCorruptCopy(raw: nil)
+    }
+
+    /// Remove atividade além da retenção e esvazia o `visited` de dias
+    /// passados (ver StudyLogic.prunedActivity).
     private func pruneOldActivity() {
         let pruned = StudyLogic.prunedActivity(data.activity, today: Date())
-        if pruned.count != data.activity.count {
+        if pruned != data.activity {
             data.activity = pruned
             flushSave()
         }
@@ -120,19 +146,52 @@ final class LibraryStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             let raw = try encoder.encode(data)
-            // Backup rotativo do estado anterior: corrupção parcial, downgrade
-            // ou bug lógico não destroem a única cópia boa.
             if FileManager.default.fileExists(atPath: fileURL.path) {
+                // Backup rotativo do estado anterior: corrupção parcial,
+                // downgrade ou bug lógico não destroem a única cópia boa.
                 let backup = fileURL.appendingPathExtension("bak")
-                try? FileManager.default.removeItem(at: backup)
-                try? FileManager.default.copyItem(at: fileURL, to: backup)
+                do {
+                    try? FileManager.default.removeItem(at: backup)
+                    try FileManager.default.copyItem(at: fileURL, to: backup)
+                    try FileManager.default.setAttributes(
+                        [.posixPermissions: 0o600], ofItemAtPath: backup.path)
+                } catch {
+                    Self.logger.error("Falha no backup .bak: \(error.localizedDescription, privacy: .public)")
+                }
+                saveDailySnapshotIfNeeded()
             }
             try raw.write(to: fileURL, options: .atomic)
             // Notas e cartões são texto pessoal: só o dono lê.
-            try? FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            do {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            } catch {
+                Self.logger.error("Falha ao restringir permissão do library.json: \(error.localizedDescription, privacy: .public)")
+            }
         } catch {
             lastSaveError = "Não consegui salvar seu progresso: \(error.localizedDescription)"
+        }
+    }
+
+    /// Snapshot diário: na primeira gravação do dia, o arquivo anterior (o
+    /// estado de ontem) vira `library-AAAA-MM-DD.json`. Mantém os 14 mais
+    /// recentes — duas gravações ruins seguidas não apagam toda cópia boa.
+    private func saveDailySnapshotIfNeeded() {
+        let dir = fileURL.deletingLastPathComponent()
+        let snapshot = dir.appendingPathComponent(
+            StudyLogic.snapshotFileName(dayKey: DayKey.today))
+        guard !FileManager.default.fileExists(atPath: snapshot.path) else { return }
+        do {
+            try FileManager.default.copyItem(at: fileURL, to: snapshot)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o600], ofItemAtPath: snapshot.path)
+            let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            for name in StudyLogic.snapshotFilesToDelete(fileNames: names) {
+                try? FileManager.default.removeItem(
+                    at: dir.appendingPathComponent(name))
+            }
+        } catch {
+            Self.logger.error("Falha no snapshot diário: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -159,70 +218,120 @@ final class LibraryStore: ObservableObject {
     }
 
     var totalStudiedPages: Int {
-        data.books.reduce(0) { $0 + $1.studiedPages.count }
+        data.books.reduce(0) { $0 + $1.visibleStudiedCount }
     }
 
-    /// Ajusta progresso/marcadores/notas ao total de páginas atual do arquivo
-    /// (relink ou reimportação para um PDF mais curto).
+    /// Saneia o livro ao total de páginas atual do arquivo (relink ou
+    /// reimportação). Itens além de um total menor são preservados (A2).
     private static func clampToTotalPages(_ book: inout Book) {
         StudyLogic.clampBook(&book)
     }
 
     // MARK: - Importação
 
-    /// Importa os PDFs e devolve os nomes dos arquivos que falharam.
-    @discardableResult
-    func importURLs(_ urls: [URL]) -> [String] {
-        var failed: [String] = []
+    /// O que a leitura de um PDF fora da thread principal devolve: só valores,
+    /// nenhum PDFDocument atravessa de thread.
+    private struct ImportedFileInfo {
+        var url: URL
+        var canonicalPath: String
+        var pageCount: Int
+        var title: String
+        var bookmark: Data?
+    }
+
+    /// Lê um PDF (páginas, título, bookmark). Roda fora da thread principal:
+    /// PDF grande, escaneado ou ainda baixando do iCloud não trava a janela.
+    private static func readPDFInfo(url: URL) -> ImportedFileInfo? {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let document = PDFDocument(url: url), document.pageCount > 0,
+              !document.isLocked else {
+            return nil
+        }
+        var bookmark: Data?
+        do {
+            bookmark = try url.bookmarkData(options: [.withSecurityScope],
+                                            includingResourceValuesForKeys: nil,
+                                            relativeTo: nil)
+        } catch {
+            logger.error("Bookmark com security scope falhou, tentando comum: \(error.localizedDescription, privacy: .public)")
+            bookmark = try? url.bookmarkData()
+        }
+        let attributeTitle = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
+        return ImportedFileInfo(
+            url: url,
+            canonicalPath: url.resolvingSymlinksInPath().path,
+            pageCount: document.pageCount,
+            title: StudyLogic.bookTitle(
+                metadataTitle: attributeTitle,
+                fileBaseName: url.deletingPathExtension().lastPathComponent),
+            bookmark: bookmark
+        )
+    }
+
+    /// Importa os PDFs sem travar a interface: a leitura roda em segundo
+    /// plano e o resultado é aplicado na thread principal. A conclusão
+    /// recebe os nomes que falharam e o id do primeiro livro importado (ou
+    /// já existente), para quem chamou poder abri-lo.
+    func importURLs(_ urls: [URL],
+                    completion: @escaping (_ failures: [String], _ firstBookID: UUID?) -> Void) {
+        guard !urls.isEmpty else {
+            completion([], nil)
+            return
+        }
+        isImporting = true
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var infos: [ImportedFileInfo] = []
+            var failed: [String] = []
+            for url in urls {
+                if let info = Self.readPDFInfo(url: url) {
+                    infos.append(info)
+                } else {
+                    failed.append(url.lastPathComponent)
+                }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                self.isImporting = false
+                let firstID = self.applyImported(infos)
+                completion(failed, firstID)
+            }
+        }
+    }
+
+    /// Aplica na biblioteca o que foi lido em segundo plano, deduplicando por
+    /// caminho canônico (contra a biblioteca e dentro do próprio lote).
+    private func applyImported(_ infos: [ImportedFileInfo]) -> UUID? {
+        var firstID: UUID?
         // Caminhos canônicos pré-calculados: importar N arquivos não resolve
         // symlinks da biblioteca inteira N vezes.
         var canonicalPaths = data.books.map {
             URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path
         }
-        for url in urls {
-            let accessing = url.startAccessingSecurityScopedResource()
-            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-
-            guard let document = PDFDocument(url: url), document.pageCount > 0, !document.isLocked else {
-                failed.append(url.lastPathComponent)
-                continue
-            }
-
-            let bookmark = (try? url.bookmarkData(options: [.withSecurityScope],
-                                                  includingResourceValuesForKeys: nil,
-                                                  relativeTo: nil))
-                ?? (try? url.bookmarkData())
-
-            let canonical = url.resolvingSymlinksInPath().path
-            if let index = canonicalPaths.firstIndex(of: canonical) {
+        for info in infos {
+            if let index = canonicalPaths.firstIndex(of: info.canonicalPath) {
                 // Já existe: só atualiza o acesso, sem zerar o progresso.
-                data.books[index].bookmarkData = bookmark
-                data.books[index].totalPages = document.pageCount
+                data.books[index].bookmarkData = info.bookmark
+                data.books[index].totalPages = info.pageCount
                 Self.clampToTotalPages(&data.books[index])
                 thumbnailCache[data.books[index].id] = nil
                 failedThumbnails.remove(data.books[index].id)
+                if firstID == nil { firstID = data.books[index].id }
                 continue
             }
-
-            let attributeTitle = (document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallbackTitle = url.deletingPathExtension().lastPathComponent
-                .replacingOccurrences(of: "-", with: " ")
-                .replacingOccurrences(of: "_", with: " ")
-                .capitalized
-
             let book = Book(
-                title: (attributeTitle?.isEmpty == false) ? attributeTitle! : fallbackTitle,
-                fileName: url.lastPathComponent,
-                path: url.path,
-                bookmarkData: bookmark,
-                totalPages: document.pageCount
+                title: info.title,
+                fileName: info.url.lastPathComponent,
+                path: info.url.path,
+                bookmarkData: info.bookmark,
+                totalPages: info.pageCount
             )
             data.books.append(book)
-            canonicalPaths.append(canonical)
+            canonicalPaths.append(info.canonicalPath)
+            if firstID == nil { firstID = book.id }
         }
         save()
-        return failed
+        return firstID
     }
 
     func removeBook(id: UUID) {
@@ -237,37 +346,50 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
-    /// Reaponta um livro para um novo local do arquivo, mantendo todo o progresso.
-    @discardableResult
-    func relinkBook(id: UUID, to url: URL) -> Bool {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let document = PDFDocument(url: url), document.pageCount > 0, !document.isLocked else {
-            return false
-        }
-        // Relink para o arquivo de outro livro criaria dois progressos para
-        // o mesmo PDF; recusa (a tela mostra o alerta de falha).
-        let canonical = url.resolvingSymlinksInPath().path
-        let duplicatesOther = data.books.contains {
-            $0.id != id
-                && URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path == canonical
-        }
-        guard !duplicatesOther else { return false }
-        let bookmark = (try? url.bookmarkData(options: [.withSecurityScope],
-                                              includingResourceValuesForKeys: nil,
-                                              relativeTo: nil))
-            ?? (try? url.bookmarkData())
-        updateBook(id: id) { book in
-            book.path = url.path
-            book.fileName = url.lastPathComponent
-            book.bookmarkData = bookmark
-            book.totalPages = document.pageCount
-            Self.clampToTotalPages(&book)
-        }
-        thumbnailCache[id] = nil
-        failedThumbnails.remove(id)
-        return true
+    /// Renomeia o livro (título vazio é ignorado). O título novo aparece em
+    /// todo lugar: biblioteca, barra lateral, leitor e origem dos cartões.
+    func renameBook(id: UUID, title: String) {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        updateBook(id: id) { $0.title = clean }
     }
+
+    /// Reaponta um livro para um novo local do arquivo, mantendo todo o
+    /// progresso. A leitura do PDF roda fora da thread principal; a
+    /// conclusão recebe se deu certo.
+    func relinkBook(id: UUID, to url: URL, completion: @escaping (Bool) -> Void) {
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let info = Self.readPDFInfo(url: url)
+            await MainActor.run {
+                guard let self, let info else {
+                    completion(false)
+                    return
+                }
+                // Relink para o arquivo de outro livro criaria dois progressos
+                // para o mesmo PDF; recusa (a tela mostra o alerta de falha).
+                let duplicatesOther = self.data.books.contains {
+                    $0.id != id
+                        && URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path
+                            == info.canonicalPath
+                }
+                guard !duplicatesOther else {
+                    completion(false)
+                    return
+                }
+                self.updateBook(id: id) { book in
+                    book.path = url.path
+                    book.fileName = url.lastPathComponent
+                    book.bookmarkData = info.bookmark
+                    book.totalPages = info.pageCount
+                    Self.clampToTotalPages(&book)
+                }
+                self.thumbnailCache[id] = nil
+                self.failedThumbnails.remove(id)
+                completion(true)
+            }
+        }
+    }
+
 
     /// Resolve o URL atual do arquivo (segue o arquivo se ele for movido/renomeado).
     func resolveURL(for book: Book) -> URL? {
@@ -296,22 +418,26 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Atualiza caminho e, se o bookmark estava vencido, recria o bookmark.
-    func refreshResolvedFile(id: UUID, url: URL, bookmarkIsStale: Bool) {
+    /// O total de páginas vem de quem já abriu o documento no leitor
+    /// (`knownTotalPages`), para o arquivo não ser lido duas vezes ao abrir;
+    /// sem ele, só caminho/bookmark são atualizados.
+    func refreshResolvedFile(id: UUID, url: URL, bookmarkIsStale: Bool,
+                             knownTotalPages: Int? = nil) {
         guard let book = book(id: id) else { return }
         var newBookmark: Data?
         if bookmarkIsStale {
             let accessing = url.startAccessingSecurityScopedResource()
             defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-            newBookmark = (try? url.bookmarkData(options: [.withSecurityScope],
-                                                 includingResourceValuesForKeys: nil,
-                                                 relativeTo: nil))
-                ?? (try? url.bookmarkData())
+            do {
+                newBookmark = try url.bookmarkData(options: [.withSecurityScope],
+                                                   includingResourceValuesForKeys: nil,
+                                                   relativeTo: nil)
+            } catch {
+                Self.logger.error("Recriar bookmark falhou, tentando comum: \(error.localizedDescription, privacy: .public)")
+                newBookmark = try? url.bookmarkData()
+            }
         }
-        // Relê o total de páginas do arquivo real: corrige total zerado ou de
-        // uma versão antiga do PDF substituído no disco.
-        let accessing = url.startAccessingSecurityScopedResource()
-        let realTotal = PDFDocument(url: url)?.pageCount ?? 0
-        if accessing { url.stopAccessingSecurityScopedResource() }
+        let realTotal = knownTotalPages ?? 0
         let totalChanged = realTotal > 0 && realTotal != book.totalPages
         guard book.path != url.path || newBookmark != nil || totalChanged else { return }
         updateBook(id: id) { book in
@@ -534,5 +660,21 @@ final class LibraryStore: ObservableObject {
         data.activity[DayKey.today] = activity
         flushSave()
         return updated
+    }
+
+    /// Desfaz a última revisão: restaura o cartão exatamente como estava
+    /// antes da nota e devolve o contador de revisões do dia em que ela
+    /// aconteceu. Falso se o cartão não existe mais.
+    @discardableResult
+    func undoReview(previousCard: Flashcard, reviewedOn dayKey: String) -> Bool {
+        guard let index = data.flashcards.firstIndex(where: { $0.id == previousCard.id }) else {
+            return false
+        }
+        data.flashcards[index] = previousCard
+        if let activity = data.activity[dayKey] {
+            data.activity[dayKey] = StudyLogic.activityAfterUndoingReview(activity)
+        }
+        flushSave()
+        return true
     }
 }

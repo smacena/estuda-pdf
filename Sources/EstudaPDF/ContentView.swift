@@ -4,6 +4,32 @@ import UniformTypeIdentifiers
 
 extension Notification.Name {
     static let estudaPDFImportPDFs = Notification.Name("EstudaPDFImportPDFs")
+    static let estudaPDFOpenFiles = Notification.Name("EstudaPDFOpenFiles")
+}
+
+/// Diálogo único de "Remover da biblioteca" (antes duplicado na biblioteca
+/// e na barra lateral). Quem chama decide o que fazer além de remover.
+struct RemoveBookDialog: ViewModifier {
+    @Binding var bookToRemove: Book?
+    let onRemove: (Book) -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Remover da biblioteca?",
+            isPresented: Binding(get: { bookToRemove != nil },
+                                 set: { if !$0 { bookToRemove = nil } }),
+            titleVisibility: .visible) {
+            Button("Remover", role: .destructive) {
+                if let bookToRemove {
+                    onRemove(bookToRemove)
+                }
+                bookToRemove = nil
+            }
+            Button("Cancelar", role: .cancel) { bookToRemove = nil }
+        } message: {
+            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. Os cartões deste livro ficam sem origem. O arquivo PDF continua no disco.")
+        }
+    }
 }
 
 enum SidebarSelection: Hashable {
@@ -21,6 +47,7 @@ struct ContentView: View {
     @State private var showingSettings = false
     @State private var bookToRemove: Book?
     @State private var importFailures: [String] = []
+    @State private var lastExternalOpen: (paths: [String], date: Date)?
 
     var body: some View {
         NavigationSplitView {
@@ -32,7 +59,7 @@ struct ContentView: View {
                 FlashcardsView()
             case .book(let bookID):
                 if let book = store.book(id: bookID) {
-                    ReaderView(bookID: book.id, initialPage: book.lastPage)
+                    ReaderView(bookID: book.id, initialPage: min(book.lastPage, max(0, book.totalPages - 1)))
                         .id(book.id)
                 } else {
                     LibraryView(
@@ -52,7 +79,7 @@ struct ContentView: View {
                       allowedContentTypes: [.pdf],
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
-                importFailures = store.importURLs(urls)
+                importAndOpen(urls, openFirst: false)
             }
         }
         .sheet(isPresented: $showingSettings) {
@@ -74,25 +101,38 @@ struct ContentView: View {
         } message: {
             Text(store.lastSaveError ?? "")
         }
-        .confirmationDialog("Remover da biblioteca?",
-                            isPresented: Binding(get: { bookToRemove != nil },
-                                                 set: { if !$0 { bookToRemove = nil } }),
-                            titleVisibility: .visible) {
-            Button("Remover", role: .destructive) {
-                if let bookToRemove {
-                    if selection == .book(bookToRemove.id) {
-                        selection = .library
-                    }
-                    store.removeBook(id: bookToRemove.id)
-                }
-                bookToRemove = nil
+        .modifier(RemoveBookDialog(bookToRemove: $bookToRemove) { book in
+            if selection == .book(book.id) {
+                selection = .library
             }
-            Button("Cancelar", role: .cancel) { bookToRemove = nil }
-        } message: {
-            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. Os cartões deste livro ficam sem origem. O arquivo PDF continua no disco.")
-        }
+            store.removeBook(id: book.id)
+        })
         .onReceive(NotificationCenter.default.publisher(for: .estudaPDFImportPDFs)) { _ in
             showingImporter = true
+        }
+        .onOpenURL { url in
+            importExternalFiles([url])
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .estudaPDFOpenFiles)) { note in
+            if let urls = note.object as? [URL] {
+                importExternalFiles(urls)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            handleDrop(providers)
+        }
+        .overlay(alignment: .bottom) {
+            if store.isImporting {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Importando PDFs…")
+                        .font(.callout)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.bottom, 16)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.willTerminateNotification)) { _ in
@@ -106,6 +146,12 @@ struct ContentView: View {
                                breakMinutes: settings.breakMinutes)
             pomodoro.onFocusCompleted = { minutes in
                 store.addMinutes(minutes)
+            }
+            // Arquivos entregues pelo Finder antes de a janela existir.
+            if !AppDelegate.pendingOpenURLs.isEmpty {
+                let pending = AppDelegate.pendingOpenURLs
+                AppDelegate.pendingOpenURLs = []
+                importExternalFiles(pending)
             }
         }
     }
@@ -155,7 +201,7 @@ struct ContentView: View {
                                 .fixedSize()
                         }
                         .padding(.vertical, 2)
-                        .help("Página \(book.lastPage + 1) de \(book.totalPages)")
+                        .help("Página \(min(book.lastPage + 1, max(book.totalPages, 1))) de \(book.totalPages)")
                         .tag(SidebarSelection.book(book.id))
                         .listRowBackground(rowBackground(for: .book(book.id)))
                         .contextMenu {
@@ -207,6 +253,57 @@ struct ContentView: View {
             }
             .padding(12)
         }
+    }
+
+    /// Importa pela mesma via do botão e, se pedido, abre o primeiro livro.
+    private func importAndOpen(_ urls: [URL], openFirst: Bool) {
+        store.importURLs(urls) { failures, firstBookID in
+            importFailures = failures
+            if openFirst, let firstBookID {
+                selection = .book(firstBookID)
+            }
+        }
+    }
+
+    /// "Abrir com EstudaPDF" / duplo clique: importa (sem duplicar se já
+    /// existir) e abre o livro. A entrega pode vir duas vezes (onOpenURL e
+    /// delegate); a repetição imediata dos mesmos caminhos é ignorada.
+    private func importExternalFiles(_ urls: [URL]) {
+        let pdfs = urls.filter { $0.pathExtension.lowercased() == "pdf" }
+        guard !pdfs.isEmpty else { return }
+        let paths = pdfs.map(\.path).sorted()
+        if let last = lastExternalOpen, last.paths == paths,
+           Date().timeIntervalSince(last.date) < 3 {
+            return
+        }
+        lastExternalOpen = (paths, Date())
+        AppDelegate.pendingOpenURLs = []
+        importAndOpen(pdfs, openFirst: true)
+    }
+
+    /// Arrastar PDFs para a janela importa e abre o primeiro.
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter {
+            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        }
+        guard !fileProviders.isEmpty else { return false }
+        var urls: [URL] = []
+        let group = DispatchGroup()
+        for provider in fileProviders {
+            group.enter()
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier,
+                              options: nil) { item, _ in
+                if let data = item as? Data,
+                   let url = URL(dataRepresentation: data, relativeTo: nil) {
+                    DispatchQueue.main.async { urls.append(url) }
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            importExternalFiles(urls)
+        }
+        return true
     }
 
     /// Fundo laranja suave do item selecionado, como no mockup.

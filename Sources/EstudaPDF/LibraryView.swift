@@ -7,6 +7,8 @@ struct LibraryView: View {
     let onImport: () -> Void
 
     @State private var bookToRemove: Book?
+    @State private var bookToRename: Book?
+    @State private var renameDraft = ""
     @State private var searchText = ""
     @State private var sort: LibrarySortOrder = .recent
 
@@ -15,7 +17,7 @@ struct LibraryView: View {
             VStack(alignment: .leading, spacing: 22) {
                 header
                 dashboard
-                if store.books.isEmpty {
+                if store.data.books.isEmpty {
                     emptyState
                 } else if visibleBooks.isEmpty {
                     noResultsState
@@ -27,20 +29,35 @@ struct LibraryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .confirmationDialog("Remover da biblioteca?",
-                            isPresented: Binding(get: { bookToRemove != nil },
-                                                 set: { if !$0 { bookToRemove = nil } }),
-                            titleVisibility: .visible) {
-            Button("Remover", role: .destructive) {
-                if let bookToRemove {
-                    store.removeBook(id: bookToRemove.id)
+        .modifier(RemoveBookDialog(bookToRemove: $bookToRemove) { book in
+            store.removeBook(id: book.id)
+        })
+        .sheet(item: $bookToRename) { book in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Renomear livro")
+                    .font(.title3.weight(.bold))
+                TextField("Título", text: $renameDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 360)
+                    .onSubmit { saveRename(book) }
+                HStack {
+                    Spacer()
+                    Button("Cancelar") { bookToRename = nil }
+                        .keyboardShortcut(.cancelAction)
+                    Button("Salvar") { saveRename(book) }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(renameDraft.trimmingCharacters(
+                            in: .whitespacesAndNewlines).isEmpty)
                 }
-                bookToRemove = nil
             }
-            Button("Cancelar", role: .cancel) { bookToRemove = nil }
-        } message: {
-            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. Os cartões deste livro ficam sem origem. O arquivo PDF continua no disco.")
+            .padding(22)
         }
+    }
+
+    private func saveRename(_ book: Book) {
+        store.renameBook(id: book.id, title: renameDraft)
+        bookToRename = nil
     }
 
     // MARK: - Busca e ordenação (locais, sem mudar o modelo)
@@ -179,6 +196,10 @@ struct LibraryView: View {
                     }
                     .contextMenu {
                         Button("Abrir") { onOpen(book.id) }
+                        Button("Renomear…") {
+                            renameDraft = book.title
+                            bookToRename = book
+                        }
                         Divider()
                         Button("Remover da biblioteca", role: .destructive) {
                             bookToRemove = book
@@ -312,6 +333,7 @@ private struct BookCard: View {
 
     @State private var coverImage: NSImage?
     @State private var isHovering = false
+    @State private var fileMissing = false
 
     var body: some View {
         Button(action: onOpen) {
@@ -329,12 +351,21 @@ private struct BookCard: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
 
+                    if fileMissing {
+                        Label("Arquivo ausente", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.orange, in: Capsule())
+                    }
+
                     HStack(spacing: 5) {
                         Circle()
                             .fill(Theme.orange)
                             .frame(width: 6, height: 6)
                         Text(book.lastPage > 0
-                             ? "Continuar na página \(book.lastPage + 1)"
+                             ? "Continuar na página \(min(book.lastPage + 1, max(book.totalPages, 1)))"
                              : "Começar a estudar")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -348,7 +379,7 @@ private struct BookCard: View {
                     HStack(alignment: .center, spacing: 8) {
                         Text("\(Int(book.studiedProgress * 100))%")
                             .font(.callout.weight(.semibold).monospacedDigit())
-                        Text("\(book.studiedPages.count) de \(book.totalPages) páginas")
+                        Text("\(book.visibleStudiedCount) de \(book.totalPages) páginas")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -376,6 +407,10 @@ private struct BookCard: View {
         .onHover { isHovering = $0 }
         .help("Abrir \(book.title)")
         .task(id: "\(book.id.uuidString)-\(book.path)") {
+            // Arquivo sumiu? Mostra o selo no cartão em vez de só descobrir
+            // ao abrir. A checagem roda mesmo com a capa em cache.
+            let resolved = store.resolveURL(for: book)
+            fileMissing = resolved == nil
             // Cache primeiro: rolar/voltar não regera a capa; falha também
             // fica registrada para não tentar de novo a cada aparição.
             if let cached = store.cachedThumbnail(id: book.id) {
@@ -386,7 +421,7 @@ private struct BookCard: View {
                 coverImage = nil
                 return
             }
-            guard let url = store.resolveURL(for: book) else {
+            guard let url = resolved else {
                 coverImage = nil
                 return
             }

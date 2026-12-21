@@ -54,42 +54,37 @@ enum StudyLogic {
         page >= 0 && page < totalPages
     }
 
-    /// Ajusta um livro ao total de páginas atual: clamp de posição, filtro de
-    /// páginas/marcadores/notas fora do intervalo e deduplicação.
+    /// Saneia um livro vindo do disco ou de um arquivo reaberto: tetos para
+    /// valores absurdos, deduplicação e clamp da posição de retomada.
+    ///
+    /// Páginas estudadas, marcadores e notas além do total atual NÃO são
+    /// apagados: se o PDF foi substituído por uma edição mais curta (ou um
+    /// arquivo parcial), os itens além do novo fim ficam guardados e só são
+    /// ignorados na exibição/contagem (ver `Book.visibleStudiedCount` e
+    /// afins). Voltar ao arquivo original restaura tudo.
     static func clampBook(_ book: inout Book) {
         book.exercisesDone = min(1_000_000, max(0, book.exercisesDone))
-        guard book.totalPages > 0 else {
-            // Total desconhecido/corrompido: preserva notas, marcadores e
-            // páginas estudadas. O total real é relido do arquivo ao abrir
-            // (refreshResolvedFile) e aí sim o clamp completo roda. Só os
-            // valores absurdos ganham teto, para `page + 1` nunca estourar.
+        // Posição de retomada precisa caber no arquivo atual; o resto só
+        // ganha teto contra valores absurdos, para `page + 1` nunca estourar.
+        if book.totalPages > 0 {
+            book.lastPage = min(max(0, book.lastPage), book.totalPages - 1)
+        } else {
             book.lastPage = min(maximumPageIndex, max(0, book.lastPage))
-            book.furthestPage = min(maximumPageIndex, max(0, book.furthestPage))
-            book.studiedPages = Array(Set(book.studiedPages.filter {
-                $0 >= 0 && $0 <= maximumPageIndex
-            })).sorted()
-            book.bookmarks = book.bookmarks.filter {
-                $0.page >= 0 && $0.page <= maximumPageIndex
-            }
-            book.notes = book.notes.filter {
-                $0.page >= 0 && $0.page <= maximumPageIndex
-            }
-            return
         }
-        let last = book.totalPages - 1
-        book.lastPage = min(max(0, book.lastPage), last)
-        book.furthestPage = min(max(0, book.furthestPage), last)
-        book.studiedPages = Array(Set(book.studiedPages.filter { $0 >= 0 && $0 <= last })).sorted()
+        book.furthestPage = min(maximumPageIndex, max(0, book.furthestPage))
+        book.studiedPages = Array(Set(book.studiedPages.filter {
+            $0 >= 0 && $0 <= maximumPageIndex
+        })).sorted()
 
         var seenBookmarkPages = Set<Int>()
         book.bookmarks = book.bookmarks
-            .filter { $0.page >= 0 && $0.page <= last }
+            .filter { $0.page >= 0 && $0.page <= maximumPageIndex }
             .sorted { $0.page < $1.page }
             .filter { seenBookmarkPages.insert($0.page).inserted }
 
         var seenNotePages = Set<Int>()
         book.notes = book.notes
-            .filter { $0.page >= 0 && $0.page <= last }
+            .filter { $0.page >= 0 && $0.page <= maximumPageIndex }
             .sorted { $0.page < $1.page }
             .filter { seenNotePages.insert($0.page).inserted }
     }
@@ -173,9 +168,8 @@ enum StudyLogic {
     static func streak(activity: [String: DayActivity],
                        today: Date,
                        calendar: Calendar = .current) -> Int {
-        let formatter = DayKey.formatter(calendar: calendar)
         func active(on day: Date) -> Bool {
-            hasActivity(activity[formatter.string(from: day)])
+            hasActivity(activity[DayKey.string(for: day, calendar: calendar)])
         }
 
         var day = calendar.startOfDay(for: today)
@@ -194,17 +188,119 @@ enum StudyLogic {
         return count
     }
 
-    /// Remove atividade mais velha que o limite. As chaves são "yyyy-MM-dd",
-    /// então a comparação de texto equivale à comparação de datas.
+    /// Remove atividade mais velha que o limite e esvazia o `visited` dos
+    /// dias passados (só o de hoje é consultado; guardar o resto só inchava
+    /// o JSON). Páginas/minutos/revisões antigos ficam, para o streak.
+    /// As chaves são "yyyy-MM-dd", então comparar texto equivale a comparar datas.
+    /// A retenção é longa (1500 dias) para a sequência não estacionar em ~400.
     static func prunedActivity(_ activity: [String: DayActivity],
                                today: Date,
                                calendar: Calendar = .current,
-                               retentionDays: Int = 400) -> [String: DayActivity] {
+                               retentionDays: Int = 1500) -> [String: DayActivity] {
         guard let cutoff = calendar.date(byAdding: .day, value: -retentionDays, to: today) else {
             return activity
         }
         let cutoffKey = DayKey.string(for: cutoff, calendar: calendar)
-        return activity.filter { $0.key >= cutoffKey }
+        let todayKey = DayKey.string(for: today, calendar: calendar)
+        var result: [String: DayActivity] = [:]
+        for (key, day) in activity where key >= cutoffKey {
+            var copy = day
+            if key < todayKey {
+                copy.visited = []
+            }
+            result[key] = copy
+        }
+        return result
+    }
+
+    /// O minuto de leitura só conta com entrada recente do usuário: deixar o
+    /// PDF aberto e sair do computador não infla a meta nem a sequência.
+    /// (O Pomodoro é exceção de propósito: é um compromisso explícito de
+    /// foco e credita a sessão inteira — decisão do dono.)
+    static func shouldCreditMinute(idleSeconds: Double,
+                                   thresholdSeconds: Double = 120,
+                                   appActive: Bool,
+                                   pomodoroCounting: Bool,
+                                   documentLoaded: Bool) -> Bool {
+        guard appActive, !pomodoroCounting, documentLoaded else { return false }
+        return idleSeconds.isFinite && idleSeconds <= thresholdSeconds
+    }
+
+    /// Atividade do dia depois de desfazer uma revisão de flashcard.
+    static func activityAfterUndoingReview(_ activity: DayActivity) -> DayActivity {
+        var copy = activity
+        copy.reviews = max(0, activity.reviews - 1)
+        return copy
+    }
+
+    // MARK: - Título do livro na importação
+
+    /// Título exibido: metadado do PDF quando presta; senão o nome do arquivo
+    /// (sem extensão), trocando `-`/`_` por espaço e mantendo a caixa
+    /// original — `.capitalized` estragava siglas como EDO e CEFET.
+    /// Título de exportação do Word ("Microsoft Word - cap1.docx") é lixo
+    /// de metadado e cai para o nome do arquivo.
+    static func bookTitle(metadataTitle: String?, fileBaseName: String) -> String {
+        let fallback = fileBaseName
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+            .components(separatedBy: .whitespaces)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let metadata = metadataTitle?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isWordExport = metadata.lowercased().hasPrefix("microsoft word")
+        if !metadata.isEmpty, !isWordExport {
+            return metadata
+        }
+        return fallback.isEmpty ? "Sem título" : fallback
+    }
+
+    // MARK: - Proteção dos dados (detecção e snapshots)
+
+    /// O decoder tolerante nunca lança: um campo com tipo errado (ex.:
+    /// `"books"` virando objeto) viraria lista vazia em silêncio e o próximo
+    /// save sobrescreveria. Compara as contagens do JSON bruto com o que foi
+    /// decodificado; divergência = perda silenciosa, tratar como corrupção.
+    static func silentLossDetected(rawData: Data, decoded: LibraryData) -> Bool {
+        guard let raw = try? JSONSerialization.jsonObject(with: rawData),
+              let root = raw as? [String: Any] else {
+            return true
+        }
+        func countMismatch(_ key: String, decodedCount: Int, expectsArray: Bool) -> Bool {
+            guard let value = root[key] else { return decodedCount != 0 }
+            if expectsArray, let array = value as? [Any] {
+                return array.count != decodedCount
+            }
+            if !expectsArray, let dict = value as? [String: Any] {
+                return dict.count != decodedCount
+            }
+            // Tipo errado (ex.: "books" como objeto): o decoder usou o padrão.
+            return true
+        }
+        return countMismatch("books", decodedCount: decoded.books.count, expectsArray: true)
+            || countMismatch("flashcards", decodedCount: decoded.flashcards.count, expectsArray: true)
+            || countMismatch("activity", decodedCount: decoded.activity.count, expectsArray: false)
+    }
+
+    /// Nome do snapshot diário dos dados: `library-AAAA-MM-DD.json`.
+    static func snapshotFileName(dayKey: String) -> String {
+        "library-\(dayKey).json"
+    }
+
+    /// Quais snapshots diários apagar para manter só os `keep` mais recentes.
+    /// Nomes fora do padrão são ignorados (nunca apagados por esta regra).
+    static func snapshotFilesToDelete(fileNames: [String], keep: Int = 14) -> [String] {
+        let snapshots = fileNames.filter { name in
+            guard name.hasPrefix("library-"), name.hasSuffix(".json") else { return false }
+            let day = name.dropFirst("library-".count).dropLast(".json".count)
+            let parts = day.split(separator: "-")
+            return parts.count == 3
+                && parts[0].count == 4 && parts[1].count == 2 && parts[2].count == 2
+                && parts.allSatisfy { $0.allSatisfy(\.isNumber) }
+        }
+        // "AAAA-MM-DD" ordena como texto na mesma ordem das datas.
+        return Array(snapshots.sorted().dropLast(max(0, keep)))
     }
 
     // MARK: - Busca e ordenação da biblioteca
@@ -274,11 +370,15 @@ enum StudyLogic {
     /// Limpa o texto vindo da seleção do PDFKit para virar flashcard legível:
     /// junta palavra hifenizada no fim da linha ("infor-\nmação" → "informação"),
     /// colapsa quebras/espaços e apara as pontas.
+    /// Hifenização tipográfica: letra + hífen + quebra + letra minúscula.
+    /// Compilada uma vez só, não a cada seleção no PDF.
+    private static let hyphenationRegex =
+        try? NSRegularExpression(pattern: #"(\p{L})-\n(\p{Ll})"#)
+
     static func normalizeSelectedText(_ text: String) -> String {
         var result = text.replacingOccurrences(of: "\r\n", with: "\n")
-        // Hifenização tipográfica: letra + hífen + quebra + letra minúscula.
         // Não mexe em hífen de verdade seguido de maiúscula ou número.
-        if let regex = try? NSRegularExpression(pattern: #"(\p{L})-\n(\p{Ll})"#) {
+        if let regex = hyphenationRegex {
             result = regex.stringByReplacingMatches(
                 in: result,
                 range: NSRange(result.startIndex..., in: result),

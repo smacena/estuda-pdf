@@ -4,7 +4,7 @@ App nativo de macOS (SwiftUI + PDFKit) para estudar os PDFs dos cursos no MacBoo
 O problema que ele resolve não é abrir PDF — é **estudar**: continuar de onde parou,
 registrar o avanço e manter constância.
 
-## O que tem no app (versão 2.1)
+## O que tem no app (versão 2.2)
 
 - **Biblioteca** com os cursos, capa (primeira página), total de páginas e % estudado
 - **Leitor que reabre exatamente na página onde você parou**
@@ -100,7 +100,8 @@ que o Finder mostra como "Aplicativos"):
   cartões vencem hoje. Clique em **Começar revisão**, tente lembrar a resposta,
   clique em **Mostrar resposta** e dê uma nota. Cada botão mostra quando o
   cartão volta:
-  - **De novo** — não lembrou: o cartão repete ainda nesta sessão
+  - **De novo** — não lembrou: o intervalo cai para cerca de 25% do anterior
+    (mínimo 1 dia) e o cartão repete ainda nesta sessão
   - **Difícil** — lembrou com esforço: volta em pouco tempo
   - **Bom** — lembrou bem: 1 dia, depois 3 dias, depois intervalos cada vez maiores
   - **Fácil** — lembrou na hora: intervalo bem maior
@@ -116,6 +117,13 @@ que o Finder mostra como "Aplicativos"):
 | ⌘B | Adicionar marcador na página |
 | ⌘S | Salvar nota da página (com a aba Notas aberta; a nota também salva sozinha ao digitar) |
 | ⌘= / ⌘− | Zoom |
+| Espaço ou Return | Mostrar resposta do flashcard |
+| 1 / 2 / 3 / 4 | Nota do flashcard (De novo / Difícil / Bom / Fácil) |
+| ⌘Z | Desfazer a última nota de flashcard |
+
+Também dá para arrastar PDFs para a janela do app, ou clicar com o botão
+direito num PDF no Finder → **Abrir com** → **EstudaPDF**: o livro é
+importado (sem duplicar se já existir) e aberto.
 
 ## Onde ficam seus dados
 
@@ -129,6 +137,18 @@ Os PDFs **não** são copiados nem alterados: o app guarda uma referência para 
 arquivo original. Se você mover ou renomear um PDF, o app tenta acompanhar;
 se não encontrar, ele pede para você localizar o arquivo de novo — sem perder
 o progresso. Remover um livro da biblioteca também **não apaga** o PDF do disco.
+
+## Recuperar dados
+
+Na mesma pasta do `library.json` ficam as cópias de segurança:
+
+- `library.json.bak` — o estado anterior à última gravação
+- `library-AAAA-MM-DD.json` — snapshot diário (os 14 dias mais recentes)
+- `library.json.corrompido` — cópia preservada quando o arquivo principal
+  estava ilegível ou parte dele precisou ser descartada (o app avisa na tela)
+
+Para restaurar: feche o app, renomeie a cópia desejada para `library.json`
+(substituindo o atual) e abra o app de novo.
 
 ## Problemas comuns
 
