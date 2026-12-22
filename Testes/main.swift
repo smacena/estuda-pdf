@@ -872,12 +872,16 @@ checkClose("total negativo progresso zero", negativeTotal.studiedProgress, 0)
 
 var sortBook = Book(title: "S", fileName: "s.pdf", path: "/tmp/s.pdf", totalPages: 20)
 sortBook.bookmarks = [BookmarkItem(page: 9, label: "nove"),
-                      BookmarkItem(page: 2, label: "dois A"),
-                      BookmarkItem(page: 2, label: "dois B"),
+                      BookmarkItem(page: 2, label: "dois A",
+                                   createdAt: Date(timeIntervalSince1970: 1_000)),
+                      BookmarkItem(page: 2, label: "dois B",
+                                   createdAt: Date(timeIntervalSince1970: 2_000)),
                       BookmarkItem(page: 5, label: "cinco")]
 sortBook.notes = [PageNote(page: 8, text: "oito"),
-                  PageNote(page: 1, text: "um A"),
-                  PageNote(page: 1, text: "um B")]
+                  PageNote(page: 1, text: "um A",
+                           updatedAt: Date(timeIntervalSince1970: 1_000)),
+                  PageNote(page: 1, text: "um B",
+                           updatedAt: Date(timeIntervalSince1970: 2_000))]
 StudyLogic.clampBook(&sortBook)
 checkEqual("marcadores ordenados e dedupe mantém o primeiro",
            sortBook.bookmarks.map(\.label), ["dois A", "cinco", "nove"])
