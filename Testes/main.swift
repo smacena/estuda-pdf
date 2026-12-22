@@ -227,6 +227,18 @@ checkEqual("clamp exercisesDone", clampBook.exercisesDone, 0)
 checkEqual("clamp marcadores preserva além do total", clampBook.bookmarks.map(\.label), ["dentro", "fora"])
 checkEqual("clamp notas preserva além do total", clampBook.notes.map(\.text), ["dentro", "fora"])
 
+// Desempate da deduplicação: marcador mais antigo e nota mais recente ficam.
+var dedupeBook = Book(title: "D", fileName: "d.pdf", path: "/tmp/d.pdf", totalPages: 10)
+let dedupeOld = Date(timeIntervalSince1970: 1_000)
+let dedupeNew = Date(timeIntervalSince1970: 2_000)
+dedupeBook.bookmarks = [BookmarkItem(page: 1, label: "novo", createdAt: dedupeNew),
+                        BookmarkItem(page: 1, label: "antigo", createdAt: dedupeOld)]
+dedupeBook.notes = [PageNote(page: 1, text: "velha", updatedAt: dedupeOld),
+                    PageNote(page: 1, text: "nova", updatedAt: dedupeNew)]
+StudyLogic.clampBook(&dedupeBook)
+checkEqual("clamp dedupe marcador mais antigo", dedupeBook.bookmarks.map(\.label), ["antigo"])
+checkEqual("clamp dedupe nota mais recente", dedupeBook.notes.map(\.text), ["nova"])
+
 var emptyBook = Book(title: "Y", fileName: "y.pdf", path: "/tmp/y.pdf", totalPages: 0)
 emptyBook.lastPage = 5
 emptyBook.studiedPages = [1, 1, -2]
@@ -869,8 +881,8 @@ sortBook.notes = [PageNote(page: 8, text: "oito"),
 StudyLogic.clampBook(&sortBook)
 checkEqual("marcadores ordenados e dedupe mantém o primeiro",
            sortBook.bookmarks.map(\.label), ["dois A", "cinco", "nove"])
-checkEqual("notas ordenadas e dedupe mantém a primeira",
-           sortBook.notes.map(\.text), ["um A", "oito"])
+checkEqual("notas ordenadas e dedupe mantém a mais recente",
+           sortBook.notes.map(\.text), ["um B", "oito"])
 
 let settingsInRange = AppSettings(dailyPageGoal: 200, dailyMinuteGoal: 600,
                                   focusMinutes: 120, breakMinutes: 60)

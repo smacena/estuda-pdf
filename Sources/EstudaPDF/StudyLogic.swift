@@ -76,16 +76,26 @@ enum StudyLogic {
             $0 >= 0 && $0 <= maximumPageIndex
         })).sorted()
 
+        // Desempate definido na deduplicação (JSON editado à mão pode ter
+        // duplicados): marcador mais antigo fica; nota mais recente fica.
         var seenBookmarkPages = Set<Int>()
         book.bookmarks = book.bookmarks
             .filter { $0.page >= 0 && $0.page <= maximumPageIndex }
-            .sorted { $0.page < $1.page }
+            .sorted {
+                if $0.page != $1.page { return $0.page < $1.page }
+                if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+                return $0.id.uuidString < $1.id.uuidString
+            }
             .filter { seenBookmarkPages.insert($0.page).inserted }
 
         var seenNotePages = Set<Int>()
         book.notes = book.notes
             .filter { $0.page >= 0 && $0.page <= maximumPageIndex }
-            .sorted { $0.page < $1.page }
+            .sorted {
+                if $0.page != $1.page { return $0.page < $1.page }
+                if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
+                return $0.id.uuidString < $1.id.uuidString
+            }
             .filter { seenNotePages.insert($0.page).inserted }
     }
 

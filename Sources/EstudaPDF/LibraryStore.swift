@@ -255,7 +255,12 @@ final class LibraryStore: ObservableObject {
                                             relativeTo: nil)
         } catch {
             logger.error("Bookmark com security scope falhou, tentando comum: \(error.localizedDescription, privacy: .public)")
-            bookmark = try? url.bookmarkData()
+            do {
+                bookmark = try url.bookmarkData()
+            } catch {
+                logger.error("Bookmark comum também falhou: \(error.localizedDescription, privacy: .public)")
+                bookmark = nil
+            }
         }
         let attributeTitle = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
         return ImportedFileInfo(
@@ -434,7 +439,12 @@ final class LibraryStore: ObservableObject {
                                                    relativeTo: nil)
             } catch {
                 Self.logger.error("Recriar bookmark falhou, tentando comum: \(error.localizedDescription, privacy: .public)")
-                newBookmark = try? url.bookmarkData()
+                do {
+                    newBookmark = try url.bookmarkData()
+                } catch {
+                    Self.logger.error("Bookmark comum também falhou: \(error.localizedDescription, privacy: .public)")
+                    newBookmark = nil
+                }
             }
         }
         let realTotal = knownTotalPages ?? 0

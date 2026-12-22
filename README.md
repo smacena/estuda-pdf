@@ -161,7 +161,7 @@ Para restaurar: feche o app, renomeie a cópia desejada para `library.json`
   clique em **Concluído** e depois em **Ajustes do Sistema → Privacidade e
   Segurança → Abrir Mesmo Assim**. No macOS 14 ou anterior: botão direito no
   EstudaPDF.app → **Abrir** → **Abrir**. Repete a cada versão baixada.
-- **Erro ao compilar** — copie a mensagem de erro e me mande, que eu corrijo.
+- **Erro ao compilar** — rode `swift build` no Terminal dentro da pasta do projeto e verifique a primeira mensagem de erro; ela aponta o arquivo e a linha do problema.
 - **O macOS pediu permissão para acessar Documentos/Downloads** — permita: é o
   app reabrindo seus PDFs onde eles estão. Se você negar, o livro aparece como
   arquivo não encontrado.
