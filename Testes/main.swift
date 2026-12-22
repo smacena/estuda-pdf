@@ -216,8 +216,10 @@ clampBook.furthestPage = -5
 clampBook.studiedPages = [3, 3, 1, 99, -1]
 clampBook.exercisesDone = -2
 clampBook.bookmarks = [BookmarkItem(page: 50, label: "fora"),
-                       BookmarkItem(page: 2, label: "dentro"),
-                       BookmarkItem(page: 2, label: "duplicado")]
+                       BookmarkItem(page: 2, label: "dentro",
+                                    createdAt: Date(timeIntervalSince1970: 1_000)),
+                       BookmarkItem(page: 2, label: "duplicado",
+                                    createdAt: Date(timeIntervalSince1970: 2_000))]
 clampBook.notes = [PageNote(page: 99, text: "fora"), PageNote(page: 0, text: "dentro")]
 StudyLogic.clampBook(&clampBook)
 checkEqual("clamp lastPage", clampBook.lastPage, 9)
