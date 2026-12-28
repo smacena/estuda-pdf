@@ -108,6 +108,7 @@ struct LibraryView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .help("Importar PDFs e arquivos Markdown (.md) para a biblioteca")
         }
     }
 
