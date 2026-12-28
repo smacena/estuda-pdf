@@ -9,7 +9,7 @@ import OSLog
 final class LibraryStore: ObservableObject {
     @Published private(set) var data: LibraryData
     @Published var lastSaveError: String?
-    /// True enquanto PDFs importados são lidos fora da thread principal.
+    /// True enquanto arquivos importados são lidos fora da thread principal.
     @Published private(set) var isImporting = false
 
     /// Falhas antes engolidas por `try?` (bookmark, backup, permissões)
@@ -229,52 +229,90 @@ final class LibraryStore: ObservableObject {
 
     // MARK: - Importação
 
-    /// O que a leitura de um PDF fora da thread principal devolve: só valores,
-    /// nenhum PDFDocument atravessa de thread.
+    /// O que a leitura de um arquivo fora da thread principal devolve: só
+    /// valores, nenhum PDFDocument atravessa de thread. Para Markdown,
+    /// `pageCount` é o total de seções.
     private struct ImportedFileInfo {
         var url: URL
         var canonicalPath: String
         var pageCount: Int
         var title: String
         var bookmark: Data?
+        var kind: BookKind
     }
 
-    /// Lê um PDF (páginas, título, bookmark). Roda fora da thread principal:
-    /// PDF grande, escaneado ou ainda baixando do iCloud não trava a janela.
-    private static func readPDFInfo(url: URL) -> ImportedFileInfo? {
-        let accessing = url.startAccessingSecurityScopedResource()
-        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
-        guard let document = PDFDocument(url: url), document.pageCount > 0,
-              !document.isLocked else {
-            return nil
-        }
-        var bookmark: Data?
+    /// Teto de leitura de um Markdown: texto de estudo não chega perto
+    /// disso; acima, é arquivo errado ou patológico e a importação recusa
+    /// em vez de travar o app parseando centenas de MB.
+    private static let maximumMarkdownBytes = 32 * 1024 * 1024
+
+    private static func makeBookmark(url: URL) -> Data? {
         do {
-            bookmark = try url.bookmarkData(options: [.withSecurityScope],
-                                            includingResourceValuesForKeys: nil,
-                                            relativeTo: nil)
+            return try url.bookmarkData(options: [.withSecurityScope],
+                                        includingResourceValuesForKeys: nil,
+                                        relativeTo: nil)
         } catch {
             logger.error("Bookmark com security scope falhou, tentando comum: \(error.localizedDescription, privacy: .public)")
             do {
-                bookmark = try url.bookmarkData()
+                return try url.bookmarkData()
             } catch {
                 logger.error("Bookmark comum também falhou: \(error.localizedDescription, privacy: .public)")
-                bookmark = nil
+                return nil
             }
         }
-        let attributeTitle = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
+    }
+
+    /// Lê um PDF ou Markdown (total de páginas/seções, título, bookmark).
+    /// Roda fora da thread principal: arquivo grande ou ainda baixando do
+    /// iCloud não trava a janela. O arquivo nunca é copiado nem alterado.
+    private static func readFileInfo(url: URL) -> ImportedFileInfo? {
+        guard let kind = BookKind.forFileExtension(url.pathExtension) else {
+            return nil
+        }
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+
+        let pageCount: Int
+        let metadataTitle: String?
+        switch kind {
+        case .pdf:
+            guard let document = PDFDocument(url: url), document.pageCount > 0,
+                  !document.isLocked else {
+                return nil
+            }
+            pageCount = document.pageCount
+            metadataTitle = document.documentAttributes?[
+                PDFDocumentAttribute.titleAttribute] as? String
+        case .markdown:
+            guard let attributes = try? FileManager.default
+                    .attributesOfItem(atPath: url.path),
+                  let size = attributes[.size] as? NSNumber,
+                  size.intValue > 0, size.intValue <= maximumMarkdownBytes,
+                  let data = try? Data(contentsOf: url),
+                  let text = MarkdownParser.decodeText(data) else {
+                return nil
+            }
+            let document = MarkdownParser.parse(text)
+            // MD vazio (ou só front matter) não entra, como PDF vazio.
+            guard document.hasVisibleContent else {
+                return nil
+            }
+            pageCount = document.sections.count
+            metadataTitle = document.title
+        }
         return ImportedFileInfo(
             url: url,
             canonicalPath: url.resolvingSymlinksInPath().path,
-            pageCount: document.pageCount,
+            pageCount: pageCount,
             title: StudyLogic.bookTitle(
-                metadataTitle: attributeTitle,
+                metadataTitle: metadataTitle,
                 fileBaseName: url.deletingPathExtension().lastPathComponent),
-            bookmark: bookmark
+            bookmark: makeBookmark(url: url),
+            kind: kind
         )
     }
 
-    /// Importa os PDFs sem travar a interface: a leitura roda em segundo
+    /// Importa os arquivos (PDF e Markdown) sem travar a interface: a leitura roda em segundo
     /// plano e o resultado é aplicado na thread principal. A conclusão
     /// recebe os nomes que falharam e o id do primeiro livro importado (ou
     /// já existente), para quem chamou poder abri-lo.
@@ -289,7 +327,7 @@ final class LibraryStore: ObservableObject {
             var infos: [ImportedFileInfo] = []
             var failed: [String] = []
             for url in urls {
-                if let info = Self.readPDFInfo(url: url) {
+                if let info = Self.readFileInfo(url: url) {
                     infos.append(info)
                 } else {
                     failed.append(url.lastPathComponent)
@@ -318,6 +356,7 @@ final class LibraryStore: ObservableObject {
                 // Já existe: só atualiza o acesso, sem zerar o progresso.
                 data.books[index].bookmarkData = info.bookmark
                 data.books[index].totalPages = info.pageCount
+                data.books[index].kind = info.kind
                 Self.clampToTotalPages(&data.books[index])
                 thumbnailCache[data.books[index].id] = nil
                 failedThumbnails.remove(data.books[index].id)
@@ -329,7 +368,8 @@ final class LibraryStore: ObservableObject {
                 fileName: info.url.lastPathComponent,
                 path: info.url.path,
                 bookmarkData: info.bookmark,
-                totalPages: info.pageCount
+                totalPages: info.pageCount,
+                kind: info.kind
             )
             data.books.append(book)
             canonicalPaths.append(info.canonicalPath)
@@ -360,18 +400,20 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Reaponta um livro para um novo local do arquivo, mantendo todo o
-    /// progresso. A leitura do PDF roda fora da thread principal; a
-    /// conclusão recebe se deu certo.
+    /// progresso. A leitura roda fora da thread principal; a conclusão
+    /// recebe se deu certo. O arquivo novo precisa ser do mesmo tipo:
+    /// trocar PDF por Markdown misturaria páginas com seções.
     func relinkBook(id: UUID, to url: URL, completion: @escaping (Bool) -> Void) {
         Task.detached(priority: .userInitiated) { [weak self] in
-            let info = Self.readPDFInfo(url: url)
+            let info = Self.readFileInfo(url: url)
             await MainActor.run {
-                guard let self, let info else {
+                guard let self, let info,
+                      let current = self.book(id: id), current.kind == info.kind else {
                     completion(false)
                     return
                 }
                 // Relink para o arquivo de outro livro criaria dois progressos
-                // para o mesmo PDF; recusa (a tela mostra o alerta de falha).
+                // para o mesmo arquivo; recusa (a tela mostra o alerta de falha).
                 let duplicatesOther = self.data.books.contains {
                     $0.id != id
                         && URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path
@@ -423,7 +465,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Atualiza caminho e, se o bookmark estava vencido, recria o bookmark.
-    /// O total de páginas vem de quem já abriu o documento no leitor
+    /// O total de páginas/seções vem de quem já abriu o documento no leitor
     /// (`knownTotalPages`), para o arquivo não ser lido duas vezes ao abrir;
     /// sem ele, só caminho/bookmark são atualizados.
     func refreshResolvedFile(id: UUID, url: URL, bookmarkIsStale: Bool,
@@ -571,7 +613,8 @@ final class LibraryStore: ObservableObject {
         guard let book = book(id: id), isValidPage(book, page) else { return }
         updateBook(id: id) { book in
             guard !book.bookmarks.contains(where: { $0.page == page }) else { return }
-            book.bookmarks.append(BookmarkItem(page: page, label: "Página \(page + 1)"))
+            book.bookmarks.append(BookmarkItem(
+                page: page, label: "\(book.unitNameCapitalized) \(page + 1)"))
             book.bookmarks.sort { $0.page < $1.page }
         }
     }

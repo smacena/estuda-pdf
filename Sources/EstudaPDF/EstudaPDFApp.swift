@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 /// Recebe os arquivos que o macOS entrega ao app ("Abrir com EstudaPDF",
-/// duplo clique num PDF). Sem isto, o Info.plist declara o tipo PDF mas o
+/// duplo clique num PDF ou Markdown). Sem isto, o Info.plist declara os tipos mas o
 /// arquivo era ignorado. Os URLs ficam guardados até a ContentView aparecer
 /// (na abertura pelo Finder ela ainda não existe) e também são avisados por
 /// notificação para quando o app já está aberto.
@@ -31,7 +31,7 @@ struct EstudaPDFApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .newItem) {
-                Button("Adicionar PDFs…") {
+                Button("Adicionar PDF/MD…") {
                     NotificationCenter.default.post(name: .estudaPDFImportPDFs, object: nil)
                 }
                 .keyboardShortcut("o", modifiers: .command)

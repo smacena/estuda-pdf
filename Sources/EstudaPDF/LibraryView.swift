@@ -101,7 +101,7 @@ struct LibraryView: View {
             Button {
                 onImport()
             } label: {
-                Label("Importar PDF", systemImage: "plus")
+                Label("Importar", systemImage: "plus")
                     .font(.body.weight(.semibold))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
@@ -122,7 +122,7 @@ struct LibraryView: View {
             StatCard(
                 icon: "doc.text.fill",
                 color: Theme.orange,
-                title: "Páginas hoje",
+                title: "Páginas/seções hoje",
                 value: "\(today.pages)",
                 suffix: "/ \(settings.dailyPageGoal)",
                 progress: StudyLogic.progress(numerator: today.pages,
@@ -168,7 +168,7 @@ struct LibraryView: View {
                 Text("Meus livros")
                     .font(.title3.weight(.semibold))
                 Spacer()
-                Text("\(store.totalStudiedPages) páginas estudadas no total")
+                Text("\(store.totalStudiedPages) páginas/seções estudadas no total")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -199,12 +199,12 @@ struct LibraryView: View {
             Image(systemName: "books.vertical")
                 .font(.system(size: 44))
                 .foregroundStyle(Theme.orange)
-            Text("Nenhum PDF por aqui ainda")
+            Text("Nenhum livro por aqui ainda")
                 .font(.title3.weight(.semibold))
-            Text("Adicione os PDFs dos seus cursos para começar a estudar.\nVocê pode selecionar vários de uma vez.")
+            Text("Adicione os PDFs e arquivos Markdown dos seus cursos para começar a estudar.\nVocê pode selecionar vários de uma vez.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
-            Button("Adicionar PDFs") {
+            Button("Adicionar PDF/MD") {
                 onImport()
             }
             .buttonStyle(.borderedProminent)
@@ -331,7 +331,9 @@ private struct BookCard: View {
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Text("PDF • \(book.totalPages) páginas")
+                    Text(book.isMarkdown
+                         ? "Markdown • \(book.totalPages) \(book.unitNamePlural)"
+                         : "PDF • \(book.totalPages) \(book.unitNamePlural)")
                         .font(.callout)
                         .foregroundStyle(.secondary)
 
@@ -349,7 +351,7 @@ private struct BookCard: View {
                             .fill(Theme.orange)
                             .frame(width: 6, height: 6)
                         Text(book.lastPage > 0
-                             ? "Continuar na página \(min(book.lastPage + 1, max(book.totalPages, 1)))"
+                             ? "Continuar na \(book.unitName) \(min(book.lastPage + 1, max(book.totalPages, 1)))"
                              : "Começar a estudar")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -363,7 +365,7 @@ private struct BookCard: View {
                     HStack(alignment: .center, spacing: 8) {
                         Text("\(Int(book.studiedProgress * 100))%")
                             .font(.callout.weight(.semibold).monospacedDigit())
-                        Text("\(book.visibleStudiedCount) de \(book.totalPages) páginas")
+                        Text("\(book.visibleStudiedCount) de \(book.totalPages) \(book.unitNamePlural)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -395,6 +397,11 @@ private struct BookCard: View {
             // ao abrir. A checagem roda mesmo com a capa em cache.
             let resolved = store.resolveURL(for: book)
             fileMissing = resolved == nil
+            // Markdown não tem capa de primeira página: selo próprio abaixo.
+            if book.isMarkdown {
+                coverImage = nil
+                return
+            }
             // Cache primeiro: rolar/voltar não regera a capa; falha também
             // fica registrada para não tentar de novo a cada aparição.
             if let cached = store.cachedThumbnail(id: book.id) {
@@ -429,9 +436,11 @@ private struct BookCard: View {
                     .scaledToFill()
             } else {
                 VStack(spacing: 6) {
-                    Image(systemName: "doc.richtext")
+                    Image(systemName: book.isMarkdown ? "doc.text" : "doc.richtext")
                         .font(.system(size: 30))
-                    Text(String(book.title.prefix(1)).uppercased())
+                    Text(book.isMarkdown
+                         ? "MD"
+                         : String(book.title.prefix(1)).uppercased())
                         .font(.title3.weight(.bold))
                 }
                 .foregroundStyle(.white.opacity(0.9))

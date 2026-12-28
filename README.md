@@ -1,12 +1,13 @@
 # EstudaPDF
 
-App nativo de macOS (SwiftUI + PDFKit) para estudar os PDFs dos cursos no MacBook.
+App nativo de macOS (SwiftUI + PDFKit) para estudar os PDFs e arquivos Markdown dos cursos no MacBook.
 O problema que ele resolve não é abrir PDF — é **estudar**: continuar de onde parou,
 registrar o avanço e manter constância.
 
-## O que tem no app (versão 2.2)
+## O que tem no app (versão 2.3)
 
-- **Biblioteca** com os cursos, capa (primeira página), total de páginas e % estudado
+- **Biblioteca** com os cursos, capa (primeira página do PDF; selo MD no Markdown), total de páginas/seções e % estudado
+- **Markdown (.md/.markdown)** (novidade da v2.3): importar junto dos PDFs, leitura formatada (títulos, listas, código, tabelas, citações, imagens locais), busca, marcadores, notas e flashcard da seleção. O progresso é por **seções** (títulos do documento) em vez de páginas, e a meta diária conta seções nos arquivos Markdown. Editou o arquivo fora do app? Ele relê ao voltar para a janela (ou pelo botão de recarregar) sem apagar progresso, notas nem marcadores. Imagem remota **não é baixada** (aparece um aviso no lugar) e HTML embutido é mostrado como texto, nunca executado
 - **Leitor que reabre exatamente na página onde você parou**
 - **Marcar página como estudada** (ou "marcar até aqui") e **registrar exercícios feitos**
 - **Marcadores e anotações por página**
@@ -83,9 +84,9 @@ que o Finder mostra como "Aplicativos"):
 
 ## Primeiro uso
 
-1. Clique em **Adicionar PDFs** (ou ⌘O) e selecione os PDFs dos cursos —
+1. Clique em **Adicionar PDF/MD** (ou ⌘O) e selecione os PDFs e arquivos Markdown dos cursos —
    pode selecionar vários de uma vez
-2. Clique num curso para abrir. Ao fechar e reabrir, ele volta para a página onde você parou
+2. Clique num curso para abrir. Ao fechar e reabrir, ele volta para a página (ou seção, no Markdown) onde você parou
 3. Nos ajustes (engrenagem no canto inferior esquerdo), defina sua meta diária
    e os tempos do Pomodoro. Lá também fica **"Exigir atividade para contar
    minutos"** (ligada por padrão): minutos de leitura e do Pomodoro só contam
@@ -95,8 +96,8 @@ que o Finder mostra como "Aplicativos"):
 
 ## Flashcards e revisão espaçada
 
-- **Criar a partir do PDF:** no leitor, selecione um trecho do texto e clique em
-  **Criar flashcard**. O verso já vem preenchido com o trecho, o livro e a página;
+- **Criar a partir do livro:** no leitor (PDF ou Markdown), selecione um trecho do texto e clique em
+  **Criar flashcard**. O verso já vem preenchido com o trecho, o livro e a página/seção;
   você escreve a pergunta na frente e salva. (PDF escaneado, sem texto
   selecionável, não funciona assim — crie o cartão manualmente.)
 - **Criar manualmente:** na barra lateral, **Flashcards** → **Novo cartão**.
@@ -116,18 +117,18 @@ que o Finder mostra como "Aplicativos"):
 
 | Atalho | Ação |
 |---|---|
-| ⌘O | Adicionar PDFs |
-| ⌘D | Marcar/desmarcar página como estudada |
-| ⌘B | Adicionar marcador na página |
-| ⌘S | Salvar nota da página (com a aba Notas aberta; a nota também salva sozinha ao digitar) |
+| ⌘O | Adicionar PDF/MD |
+| ⌘D | Marcar/desmarcar página/seção como estudada |
+| ⌘B | Adicionar marcador na página/seção |
+| ⌘S | Salvar nota da página/seção (com a aba Notas aberta; a nota também salva sozinha ao digitar) |
 | ⌘= / ⌘− | Zoom |
 | Espaço ou Return | Mostrar resposta do flashcard |
 | 1 / 2 / 3 / 4 | Nota do flashcard (De novo / Difícil / Bom / Fácil) |
 | ⌘Z | Desfazer a última nota de flashcard |
 
-Também dá para arrastar PDFs para a janela do app, ou clicar com o botão
-direito num PDF no Finder → **Abrir com** → **EstudaPDF**: o livro é
-importado (sem duplicar se já existir) e aberto.
+Também dá para arrastar PDFs e arquivos Markdown para a janela do app, ou
+clicar com o botão direito num deles no Finder → **Abrir com** →
+**EstudaPDF**: o livro é importado (sem duplicar se já existir) e aberto.
 
 ## Onde ficam seus dados
 
@@ -137,10 +138,11 @@ Progresso, marcadores, notas, flashcards, metas e histórico de estudo ficam em:
 ~/Library/Application Support/EstudaPDF/library.json
 ```
 
-Os PDFs **não** são copiados nem alterados: o app guarda uma referência para o
-arquivo original. Se você mover ou renomear um PDF, o app tenta acompanhar;
-se não encontrar, ele pede para você localizar o arquivo de novo — sem perder
-o progresso. Remover um livro da biblioteca também **não apaga** o PDF do disco.
+Os arquivos **não** são copiados nem alterados: o app guarda uma referência
+para o arquivo original. Se você mover ou renomear um PDF ou Markdown, o app
+tenta acompanhar; se não encontrar, ele pede para você localizar o arquivo de
+novo — sem perder o progresso. Remover um livro da biblioteca também **não
+apaga** o arquivo do disco.
 
 ## Recuperar dados
 
@@ -163,7 +165,7 @@ Para restaurar: feche o app, renomeie a cópia desejada para `library.json`
   EstudaPDF.app → **Abrir** → **Abrir**. Repete a cada versão baixada.
 - **Erro ao compilar** — rode `swift build` no Terminal dentro da pasta do projeto e verifique a primeira mensagem de erro; ela aponta o arquivo e a linha do problema.
 - **O macOS pediu permissão para acessar Documentos/Downloads** — permita: é o
-  app reabrindo seus PDFs onde eles estão. Se você negar, o livro aparece como
+  app reabrindo seus arquivos onde eles estão. Se você negar, o livro aparece como
   arquivo não encontrado.
 
 ## Estrutura do projeto
@@ -177,7 +179,9 @@ Sources/EstudaPDF/
   EstudaPDFApp.swift           entrada do app
   ContentView.swift            janela principal (barra lateral + conteúdo)
   LibraryView.swift            biblioteca, capas e painel do dia
-  ReaderView.swift             leitor, busca, marcadores, notas e progresso
+  ReaderView.swift             leitor de PDF, busca, marcadores, notas e progresso
+  MarkdownReaderView.swift     leitor de Markdown (seções no lugar de páginas)
+  Markdown.swift               parser de Markdown e políticas de link/imagem — testável
   PDFKitView.swift             ponte SwiftUI ↔ PDFKit
   Pomodoro.swift               timer Pomodoro
   ActivityTracking.swift       ociosidade de teclado/mouse (contagem de minutos)
@@ -189,7 +193,7 @@ Sources/EstudaPDF/
   FlashcardsView.swift         sessão de revisão e lista de cartões
   Theme.swift                  identidade visual (laranja, cartões, barras)
 Testes/
-  main.swift                   suíte de testes de lógica (327 verificações)
+  main.swift                   suíte de testes de lógica (477 verificações)
   run-tests.sh                 roda parse + testes + checagens do script
 ```
 
@@ -205,13 +209,14 @@ toolchain Swift instalada:
 
 Ela confere a sintaxe de todos os arquivos Swift, faz typecheck da lógica
 pura com warnings como erros, compila e executa os testes de lógica
-(**327 verificações**, em `-Onone` e em `-O`) e valida os scripts
+(**477 verificações**, em `-Onone` e em `-O`) e valida os scripts
 (`bash -n`, shellcheck se houver, argumentos inválidos do `criar-app.sh`).
 A cobertura inclui: sequências longas e invariantes do agendador de revisão
 espaçada, decode tolerante com JSON truncado/tipos errados/números extremos,
 streak e poda de atividade nas bordas (virada de ano, ano bissexto, fusos
 extremos), progresso e clamps, decisões do Pomodoro, normalização do texto
-selecionado, busca/ordenação da biblioteca e round-trip de uma biblioteca
+selecionado, busca/ordenação da biblioteca, parser de Markdown (seções,
+listas, tabelas, links, imagens, políticas de segurança) e round-trip de uma biblioteca
 grande sintética (50 livros, 500 flashcards, 365 dias de atividade).
 O que ela **não** substitui é compilar o app inteiro no Xcode/macOS:
 SwiftUI e PDFKit só existem no Mac — essa confirmação é o build no

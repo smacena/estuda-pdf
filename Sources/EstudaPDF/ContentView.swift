@@ -2,6 +2,18 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
+extension UTType {
+    /// Markdown: UTI declarada no Info.plist (criar-app.sh) com as
+    /// extensões .md/.markdown, para importador, "Abrir com" e arrastar.
+    static var markdownDocument: UTType {
+        UTType(importedAs: "net.daringfireball.markdown", conformingTo: .plainText)
+    }
+
+    static var importableDocuments: [UTType] {
+        [.pdf, .markdownDocument]
+    }
+}
+
 extension Notification.Name {
     static let estudaPDFImportPDFs = Notification.Name("EstudaPDFImportPDFs")
     static let estudaPDFOpenFiles = Notification.Name("EstudaPDFOpenFiles")
@@ -27,7 +39,7 @@ struct RemoveBookDialog: ViewModifier {
             }
             Button("Cancelar", role: .cancel) { bookToRemove = nil }
         } message: {
-            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. Os cartões deste livro ficam sem origem. O arquivo PDF continua no disco.")
+            Text("O progresso, os marcadores e as notas de \"\(bookToRemove?.title ?? "")\" serão apagados. Os cartões deste livro ficam sem origem. O arquivo continua no disco.")
         }
     }
 }
@@ -91,8 +103,15 @@ struct ContentView: View {
                 FlashcardsView()
             case .book(let bookID):
                 if let book = store.book(id: bookID) {
-                    ReaderView(bookID: book.id, initialPage: min(book.lastPage, max(0, book.totalPages - 1)))
-                        .id(book.id)
+                    if book.isMarkdown {
+                        MarkdownReaderView(
+                            bookID: book.id,
+                            initialSection: min(book.lastPage, max(0, book.totalPages - 1)))
+                            .id(book.id)
+                    } else {
+                        ReaderView(bookID: book.id, initialPage: min(book.lastPage, max(0, book.totalPages - 1)))
+                            .id(book.id)
+                    }
                 } else {
                     LibraryView(
                         onOpen: { selection = .book($0) },
@@ -108,7 +127,7 @@ struct ContentView: View {
         }
         .frame(minWidth: 1080, minHeight: 660)
         .fileImporter(isPresented: $showingImporter,
-                      allowedContentTypes: [.pdf],
+                      allowedContentTypes: UTType.importableDocuments,
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 importAndOpen(urls, openFirst: false)
@@ -117,12 +136,12 @@ struct ContentView: View {
         .sheet(isPresented: $showingSettings) {
             SettingsView()
         }
-        .alert("Alguns PDFs não foram importados",
+        .alert("Alguns arquivos não foram importados",
                isPresented: Binding(get: { !importFailures.isEmpty },
                                     set: { if !$0 { importFailures = [] } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Estes arquivos estão corrompidos, vazios ou protegidos por senha:\n"
+            Text("Estes arquivos estão corrompidos, vazios, protegidos por senha ou grandes demais:\n"
                  + importFailures.prefix(10).joined(separator: "\n")
                  + (importFailures.count > 10 ? "\n…e mais \(importFailures.count - 10) \(importFailures.count - 10 == 1 ? "arquivo" : "arquivos")." : ""))
         }
@@ -165,7 +184,7 @@ struct ContentView: View {
             if store.isImporting {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Importando PDFs…")
+                    Text("Importando arquivos…")
                         .font(.callout)
                 }
                 .padding(.horizontal, 14)
@@ -243,7 +262,7 @@ struct ContentView: View {
                                 .fixedSize()
                         }
                         .padding(.vertical, 2)
-                        .help("Página \(min(book.lastPage + 1, max(book.totalPages, 1))) de \(book.totalPages)")
+                        .help("\(book.unitNameCapitalized) \(min(book.lastPage + 1, max(book.totalPages, 1))) de \(book.totalPages)")
                         .tag(SidebarSelection.book(book.id))
                         .listRowBackground(rowBackground(for: .book(book.id)))
                         .contextMenu {
@@ -269,7 +288,7 @@ struct ContentView: View {
                     Button {
                         showingImporter = true
                     } label: {
-                        Label("Adicionar PDFs", systemImage: "plus.circle")
+                        Label("Adicionar PDF/MD", systemImage: "plus.circle")
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 7)
                             .overlay(
@@ -281,7 +300,7 @@ struct ContentView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(Theme.orange)
-                    .help("Adicionar PDFs à biblioteca (⌘O)")
+                    .help("Adicionar PDFs e Markdown à biblioteca (⌘O)")
 
                     Button {
                         showingSettings = true
@@ -315,19 +334,21 @@ struct ContentView: View {
     /// existir) e abre o livro. A entrega pode vir duas vezes (onOpenURL e
     /// delegate); a repetição imediata dos mesmos caminhos é ignorada.
     private func importExternalFiles(_ urls: [URL]) {
-        let pdfs = urls.filter { $0.pathExtension.lowercased() == "pdf" }
-        guard !pdfs.isEmpty else { return }
-        let paths = pdfs.map(\.path).sorted()
+        let documents = urls.filter {
+            BookKind.forFileExtension($0.pathExtension) != nil
+        }
+        guard !documents.isEmpty else { return }
+        let paths = documents.map(\.path).sorted()
         if let last = lastExternalOpen, last.paths == paths,
            Date().timeIntervalSince(last.date) < 3 {
             return
         }
         lastExternalOpen = (paths, Date())
         AppDelegate.pendingOpenURLs = []
-        importAndOpen(pdfs, openFirst: true)
+        importAndOpen(documents, openFirst: true)
     }
 
-    /// Arrastar PDFs para a janela importa e abre o primeiro.
+    /// Arrastar PDF/Markdown para a janela importa e abre o primeiro.
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
         let fileProviders = providers.filter {
             $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)

@@ -19,7 +19,7 @@ struct SettingsView: View {
 
             Form {
                 Section("Meta diária") {
-                    Stepper("Páginas por dia: \(dailyPageGoal)",
+                    Stepper("Páginas/seções por dia: \(dailyPageGoal)",
                             value: $dailyPageGoal, in: 1...200)
                     Stepper("Minutos por dia: \(dailyMinuteGoal)",
                             value: $dailyMinuteGoal, in: 5...600, step: 5)

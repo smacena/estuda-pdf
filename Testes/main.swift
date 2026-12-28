@@ -1387,6 +1387,209 @@ for shortInterval in [1, 2] {
                                          calendar: utcCalendar).intervalDays, 0)
 }
 
+
+// MARK: - Markdown: parser, seções e políticas
+
+func mdPlain(_ source: String) -> String {
+    MarkdownParser.parse(source).plainText
+}
+
+let mdDoc = MarkdownParser.parse("""
+# Curso de Kotlin
+
+Introdução do curso.
+
+## Capítulo 1
+
+Texto com **negrito**, *itálico*, `código` e ~~riscado~~.
+
+- item um
+- item dois
+  - subitem
+- [x] tarefa feita
+- [ ] tarefa pendente
+
+1. primeiro
+2. segundo
+
+> Citação importante
+
+```kotlin
+fun main() { println("oi") }
+```
+
+## Capítulo 2
+
+| Nome | Valor |
+|:-----|------:|
+| a    | 1     |
+| b    | 2     |
+
+---
+""")
+checkEqual("MD título do H1", mdDoc.title, "Curso de Kotlin")
+checkEqual("MD seções por H2 com introdução", mdDoc.sections.count, 3)
+checkEqual("MD seção 0 é a introdução", mdDoc.sections[0].title, "Curso de Kotlin")
+checkEqual("MD seção 1 título", mdDoc.sections[1].title, "Capítulo 1")
+checkEqual("MD seção 2 título", mdDoc.sections[2].title, "Capítulo 2")
+check("MD negrito no texto puro", mdDoc.plainText.contains("negrito"))
+check("MD código inline no texto puro", mdDoc.plainText.contains("código"))
+check("MD bloco de código preservado", mdDoc.plainText.contains("fun main()"))
+check("MD citação preservada", mdDoc.plainText.contains("Citação importante"))
+check("MD tabela preservada", mdDoc.plainText.contains("Nome | Valor"))
+
+let mdListItems = mdDoc.sections[1].blocks.compactMap { block -> [MarkdownListItem]? in
+    if case .list(let items) = block { return items }
+    return nil
+}.first ?? []
+checkEqual("MD lista com subitem e tarefas", mdListItems.count, 5)
+checkEqual("MD subitem nível 1", mdListItems.count > 2 ? mdListItems[2].level : -1, 1)
+checkEqual("MD tarefa feita marcada", mdListItems.count > 3 ? mdListItems[3].checked : nil, true)
+checkEqual("MD tarefa pendente desmarcada", mdListItems.count > 4 ? mdListItems[4].checked : nil, false)
+
+let mdTable = mdDoc.sections[2].blocks.compactMap { block -> Bool? in
+    if case .table(let headers, let alignments, let rows) = block {
+        return headers.count == 2 && rows.count == 2
+            && alignments == [.left, .right]
+    }
+    return nil
+}.first ?? false
+check("MD tabela colunas, linhas e alinhamentos", mdTable)
+
+let mdOnlyTitle = MarkdownParser.parse("# Só título\n\n## Parte A\n\nTexto.\n\n## Parte B\n\nMais.")
+checkEqual("MD H1 sozinho não vira seção fantasma", mdOnlyTitle.sections.count, 2)
+checkEqual("MD primeira seção é Parte A", mdOnlyTitle.sections[0].title, "Parte A")
+
+let mdH1Chapters = MarkdownParser.parse("# Cap 1\n\nTexto.\n\n# Cap 2\n\nTexto.")
+checkEqual("MD sem H2 seções por H1", mdH1Chapters.sections.count, 2)
+
+let mdNoHeadings = MarkdownParser.parse("Só um parágrafo.\n\nOutro parágrafo.")
+checkEqual("MD sem títulos é uma seção só", mdNoHeadings.sections.count, 1)
+check("MD sem títulos mantém o texto", mdNoHeadings.plainText.contains("Outro parágrafo"))
+
+let mdFrontMatter = MarkdownParser.parse("---\ntitle: \"Meu Curso\"\nautor: Sandro\n---\n\n# Outro\n\nTexto.")
+checkEqual("MD título do front matter", mdFrontMatter.title, "Meu Curso")
+check("MD front matter não aparece no texto", !mdFrontMatter.plainText.contains("autor"))
+
+let mdSetext = MarkdownParser.parse("Título Setext\n===\n\nTexto.\n\nSubtítulo\n---\n\nMais.")
+checkEqual("MD setext título", mdSetext.title, "Título Setext")
+checkEqual("MD setext seções", mdSetext.sections.count, 2)
+
+checkEqual("MD ênfase aninhada", mdPlain("**negrito com *itálico* dentro**"),
+           "negrito com itálico dentro")
+checkEqual("MD underscore em palavra não enfatiza", mdPlain("snake_case_aqui"),
+           "snake_case_aqui")
+checkEqual("MD escape de asterisco", mdPlain("\\*não é itálico\\*"),
+           "*não é itálico*")
+checkEqual("MD entidades", mdPlain("a &amp; b &lt; c &#65;"), "a & b < c A")
+check("MD HTML vira texto literal",
+      mdPlain("<script>alert(1)</script>").contains("<script>"))
+check("MD comentário HTML some", !mdPlain("antes <!-- segredo --> depois").contains("segredo"))
+
+let mdLinks = MarkdownParser.parse(
+    "[site](https://exemplo.com) e [ref][r1] e [atalho]\n\n[r1]: https://exemplo.org\n[atalho]: https://exemplo.net")
+let mdLinkDestinations = mdLinks.sections[0].blocks.flatMap { block -> [String] in
+    guard case .paragraph(let inlines) = block else { return [] }
+    return inlines.compactMap { inline in
+        if case .link(_, let destination) = inline { return destination }
+        return nil
+    }
+}
+checkEqual("MD links inline, referência e atalho", mdLinkDestinations,
+           ["https://exemplo.com", "https://exemplo.org", "https://exemplo.net"])
+
+checkEqual("MD link https permitido",
+           MarkdownLinkPolicy.classify("https://exemplo.com/x"),
+           .web(URL(string: "https://exemplo.com/x")!))
+checkEqual("MD link javascript bloqueado",
+           MarkdownLinkPolicy.classify("javascript:alert(1)"), .blocked)
+checkEqual("MD link file bloqueado",
+           MarkdownLinkPolicy.classify("file:///etc/passwd"), .blocked)
+checkEqual("MD link relativo bloqueado",
+           MarkdownLinkPolicy.classify("../outro.md"), .blocked)
+checkEqual("MD link âncora", MarkdownLinkPolicy.classify("#capitulo-1"),
+           .anchor("capitulo-1"))
+checkEqual("MD slug com acento", MarkdownLinkPolicy.slug("Capítulo 1: Introdução!"),
+           "capitulo-1-introducao")
+
+checkEqual("MD imagem local relativa",
+           MarkdownImagePolicy.classify("imagens/foto.png"),
+           .localRelative(path: "imagens/foto.png"))
+checkEqual("MD imagem com espaço codificado",
+           MarkdownImagePolicy.classify("minha%20foto.jpg"),
+           .localRelative(path: "minha foto.jpg"))
+checkEqual("MD imagem remota não baixa",
+           MarkdownImagePolicy.classify("https://exemplo.com/foto.png"), .remote)
+checkEqual("MD imagem data bloqueada",
+           MarkdownImagePolicy.classify("data:image/png;base64,AAAA"), .blocked)
+checkEqual("MD imagem absoluta bloqueada",
+           MarkdownImagePolicy.classify("/etc/foto.png"), .blocked)
+checkEqual("MD imagem svg bloqueada",
+           MarkdownImagePolicy.classify("desenho.svg"), .blocked)
+
+let mdSearch = MarkdownSearch.ranges(of: "capitulo", in: "Capítulo 1 e capítulo 2 e CAPITULO 3")
+checkEqual("MD busca sem acento nem caixa", mdSearch.ranges.count, 3)
+check("MD busca sem truncar", !mdSearch.truncated)
+let mdSearchCapped = MarkdownSearch.ranges(
+    of: "a", in: String(repeating: "a ", count: 600), limit: 500)
+checkEqual("MD busca respeita o teto", mdSearchCapped.ranges.count, 500)
+check("MD busca avisa truncamento", mdSearchCapped.truncated)
+checkEqual("MD busca vazia", MarkdownSearch.ranges(of: "  ", in: "texto").ranges.count, 0)
+
+check("MD só com imagem tem conteúdo visível",
+      MarkdownParser.parse("![](foto.png)").hasVisibleContent)
+check("MD vazio sem conteúdo visível",
+      !MarkdownParser.parse("  \n\n").hasVisibleContent)
+checkEqual("MD corrida de asteriscos não trava nem some",
+           mdPlain("a" + String(repeating: "*", count: 5000)).count, 5001)
+checkEqual("MD linha de crases não trava nem some",
+           mdPlain(String(repeating: "`", count: 5000)).count, 5000)
+checkEqual("MD colchetes sem fechar não travam",
+           mdPlain(String(repeating: "[", count: 5000)).count, 5000)
+
+checkEqual("MD decode UTF-8 com BOM",
+           MarkdownParser.decodeText(Data([0xEF, 0xBB, 0xBF]) + Data("olá".utf8)), "olá")
+checkEqual("MD decode Windows-1252",
+           MarkdownParser.decodeText(Data([0x63, 0x61, 0x66, 0xE9])), "café")
+
+// Livro Markdown reusa os campos de página como seções, sem quebrar JSON antigo.
+let oldBookJSON = """
+{"books":[{"id":"11111111-1111-1111-1111-111111111111","title":"Kotlin",
+"fileName":"kotlin.pdf","path":"/tmp/kotlin.pdf","totalPages":10}],
+"flashcards":[],"activity":{},"settings":{}}
+"""
+checkEqual("JSON antigo sem kind vira PDF",
+           decodeLibrary(oldBookJSON)?.books.first?.kind, .pdf)
+let mdBookJSON = """
+{"books":[{"id":"22222222-2222-2222-2222-222222222222","title":"Notas",
+"fileName":"notas.md","path":"/tmp/notas.md","totalPages":4,"kind":"markdown",
+"studiedPages":[0,2],"lastPage":2}],
+"flashcards":[],"activity":{},"settings":{}}
+"""
+let decodedMDBook = decodeLibrary(mdBookJSON)?.books.first
+checkEqual("JSON com kind markdown", decodedMDBook?.kind, .markdown)
+checkEqual("MD unidade é seção", decodedMDBook?.unitName, "seção")
+checkClose("MD progresso por seções", decodedMDBook?.studiedProgress ?? -1, 0.5)
+checkEqual("extensão md", BookKind.forFileExtension("MD"), .markdown)
+checkEqual("extensão markdown", BookKind.forFileExtension("markdown"), .markdown)
+checkEqual("extensão pdf", BookKind.forFileExtension("pdf"), .pdf)
+check("extensão txt recusada", BookKind.forFileExtension("txt") == nil)
+
+// MD editado e encolhido: clamp preserva o que ficou além do novo total.
+var shrunkMD = Book(title: "Notas", fileName: "notas.md", path: "/tmp/notas.md",
+                    totalPages: 2, kind: .markdown)
+shrunkMD.studiedPages = [0, 1, 3]
+shrunkMD.notes = [PageNote(page: 3, text: "nota da seção que sumiu",
+                           updatedAt: Date(timeIntervalSince1970: 1000))]
+shrunkMD.bookmarks = [BookmarkItem(page: 3, label: "Seção 4",
+                                   createdAt: Date(timeIntervalSince1970: 1000))]
+StudyLogic.clampBook(&shrunkMD)
+checkEqual("MD encolhido preserva estudadas além do total", shrunkMD.studiedPages, [0, 1, 3])
+checkEqual("MD encolhido contagem visível limitada", shrunkMD.visibleStudiedCount, 2)
+checkEqual("MD encolhido preserva nota além do total", shrunkMD.notes.count, 1)
+checkEqual("MD encolhido nota fora da exibição", shrunkMD.visibleNotes.count, 0)
+
+
 print("")
 print("\(checks - failures)/\(checks) verificações passaram")
 if failures > 0 {

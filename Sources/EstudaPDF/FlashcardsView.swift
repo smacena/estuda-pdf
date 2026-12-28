@@ -169,7 +169,7 @@ struct FlashcardsView: View {
                 Text("Nada para revisar agora.")
                     .font(.headline)
                 Text(store.data.flashcards.isEmpty
-                     ? "Crie um cartão aqui ou selecione um trecho num PDF e use \"Criar flashcard\" no leitor."
+                     ? "Crie um cartão aqui ou selecione um trecho num livro e use \"Criar flashcard\" no leitor."
                      : "Volte amanhã: os próximos cartões vencem nos próximos dias.")
                     .foregroundStyle(.secondary)
             }
@@ -475,11 +475,13 @@ struct FlashcardsView: View {
 
     private func originText(_ card: Flashcard) -> String? {
         var parts: [String] = []
+        var unit = "página"
         if let bookID = card.bookID, let book = store.book(id: bookID) {
             parts.append(book.title)
+            unit = book.unitName
         }
         if let page = card.page {
-            parts.append("página \(page + 1)")
+            parts.append("\(unit) \(page + 1)")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " • ")
     }
@@ -591,7 +593,7 @@ struct FlashcardEditorView: View {
                 .frame(maxWidth: .infinity)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    TextField("Página", text: $pageText)
+                    TextField("Página/seção", text: $pageText)
                         .frame(width: 80)
                     if pageIsInvalid {
                         Text("Número inválido")

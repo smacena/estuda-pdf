@@ -83,6 +83,26 @@ struct PageNote: Identifiable, Codable, Equatable {
     }
 }
 
+/// Tipo do arquivo do livro. Para Markdown, os campos de página do `Book`
+/// guardam SEÇÕES (títulos do documento): `totalPages` é o total de seções,
+/// `lastPage` a seção onde parou, `studiedPages` as seções estudadas e
+/// marcadores/notas apontam para seções. Reusar os campos mantém progresso,
+/// meta diária, marcadores, notas e origem de flashcard funcionando sem
+/// duplicar a lógica — só o rótulo muda ("página" × "seção").
+enum BookKind: String, Codable, Equatable {
+    case pdf
+    case markdown
+
+    /// Extensões aceitas na importação, abertura externa e arrastar.
+    static func forFileExtension(_ ext: String) -> BookKind? {
+        switch ext.lowercased() {
+        case "pdf": return .pdf
+        case "md", "markdown": return .markdown
+        default: return nil
+        }
+    }
+}
+
 struct Book: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var title: String
@@ -98,21 +118,24 @@ struct Book: Identifiable, Codable, Equatable {
     var notes: [PageNote] = []
     var addedAt: Date = Date()
     var lastOpenedAt: Date?
+    /// Livro de biblioteca antiga (sem o campo) é PDF.
+    var kind: BookKind = .pdf
 
     enum CodingKeys: String, CodingKey {
         case id, title, fileName, path, bookmarkData, totalPages, lastPage,
              furthestPage, studiedPages, exercisesDone, bookmarks, notes,
-             addedAt, lastOpenedAt
+             addedAt, lastOpenedAt, kind
     }
 
     init(id: UUID = UUID(), title: String, fileName: String, path: String,
-         bookmarkData: Data? = nil, totalPages: Int) {
+         bookmarkData: Data? = nil, totalPages: Int, kind: BookKind = .pdf) {
         self.id = id
         self.title = title
         self.fileName = fileName
         self.path = path
         self.bookmarkData = bookmarkData
         self.totalPages = totalPages
+        self.kind = kind
     }
 
     init(from decoder: Decoder) throws {
@@ -131,7 +154,17 @@ struct Book: Identifiable, Codable, Equatable {
         notes = c.decodeOrDefault([FailableDecodable<PageNote>].self, forKey: .notes, default: []).compactMap(\.value)
         addedAt = c.decodeOrDefault(Date.self, forKey: .addedAt, default: Date())
         lastOpenedAt = c.decodeOptionalOrNil(Date.self, forKey: .lastOpenedAt)
+        // Ausente (biblioteca anterior ao Markdown) ou valor desconhecido
+        // viram PDF, sem derrubar o livro.
+        kind = c.decodeOrDefault(BookKind.self, forKey: .kind, default: .pdf)
     }
+
+    var isMarkdown: Bool { kind == .markdown }
+
+    /// Unidade de progresso para os rótulos da tela.
+    var unitName: String { isMarkdown ? "seção" : "página" }
+    var unitNamePlural: String { isMarkdown ? "seções" : "páginas" }
+    var unitNameCapitalized: String { isMarkdown ? "Seção" : "Página" }
 
     /// Progresso de leitura (pela página mais distante), 0...1
     var readingProgress: Double {

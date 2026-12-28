@@ -6,7 +6,8 @@
 # 1. `swiftc -parse` em todos os arquivos Swift do app e do harness
 #    (sintaxe; não substitui o build com SwiftUI/PDFKit no Xcode).
 # 2. Compila e executa os testes de lógica pura (Testes/main.swift junto
-#    com Models.swift, StudyLogic.swift e SpacedRepetition.swift reais),
+#    com Models.swift, StudyLogic.swift, SpacedRepetition.swift e
+#    Markdown.swift reais),
 #    em -Onone e em -O, com typecheck -warnings-as-errors nos arquivos puros.
 # 3. bash -n + shellcheck (se houver) nos scripts e teste de argumentos.
 # 4. Se um zip for passado, confere integridade e conteúdo esperado.
@@ -40,7 +41,8 @@ echo "== Typecheck da lógica pura (warnings como erros) =="
 "$SWIFTC" -swift-version 5 -warnings-as-errors -typecheck \
   Sources/EstudaPDF/Models.swift \
   Sources/EstudaPDF/StudyLogic.swift \
-  Sources/EstudaPDF/SpacedRepetition.swift
+  Sources/EstudaPDF/SpacedRepetition.swift \
+  Sources/EstudaPDF/Markdown.swift
 echo "typecheck ok"
 
 for opt in -Onone -O; do
@@ -51,6 +53,7 @@ for opt in -Onone -O; do
     Sources/EstudaPDF/Models.swift \
     Sources/EstudaPDF/StudyLogic.swift \
     Sources/EstudaPDF/SpacedRepetition.swift \
+    Sources/EstudaPDF/Markdown.swift \
     Testes/main.swift \
     -o "$TEST_BIN"
   "$TEST_BIN"
@@ -107,6 +110,8 @@ if [ $# -ge 1 ]; then
     "EstudaPDF/Sources/EstudaPDF/StudyLogic.swift" \
     "EstudaPDF/Sources/EstudaPDF/SpacedRepetition.swift" \
     "EstudaPDF/Sources/EstudaPDF/FlashcardsView.swift" \
+    "EstudaPDF/Sources/EstudaPDF/Markdown.swift" \
+    "EstudaPDF/Sources/EstudaPDF/MarkdownReaderView.swift" \
     "EstudaPDF/Testes/main.swift" \
     "EstudaPDF/Testes/run-tests.sh"; do
     if ! printf '%s\n' "$listing" | grep -qx "$expected"; then
