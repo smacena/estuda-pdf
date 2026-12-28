@@ -1459,8 +1459,6 @@ private struct MarkdownRenderer {
                 let cellBlock = NSTextTableBlock(
                     table: table, startingRow: rowIndex, rowSpan: 1,
                     startingColumn: column, columnSpan: 1)
-                cellBlock.setWidth(100 / CGFloat(columns),
-                                   type: .percentageValueType, for: .width)
                 cellBlock.setBorderColor(
                     NSColor.secondaryLabelColor.withAlphaComponent(0.4))
                 for edge in [NSRectEdge.minX, .maxX, .minY, .maxY] {
