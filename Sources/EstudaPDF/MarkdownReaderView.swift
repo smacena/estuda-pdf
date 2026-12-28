@@ -821,12 +821,16 @@ final class MarkdownTextController: ObservableObject {
 
     weak var textView: NSTextView?
     var sectionRanges: [NSRange] = []
+    /// Fórmulas renderizadas (anexo + LaTeX original) para busca/seleção.
+    var formulas: [RenderedFormula] = []
     private var searchRanges: [NSRange] = []
     var onSectionChange: ((Int) -> Void)?
 
     var selectedText: String {
         guard let textView, textView.selectedRange.length > 0 else { return "" }
-        return (textView.string as NSString).substring(with: textView.selectedRange)
+        return FormulaText.expandSelection(textView.string,
+                                           range: textView.selectedRange,
+                                           formulas: formulas)
     }
 
     func clearSelection() {
@@ -853,7 +857,8 @@ final class MarkdownTextController: ObservableObject {
 
     func search(_ query: String) {
         guard let textView else { return }
-        let result = MarkdownSearch.ranges(of: query, in: textView.string)
+        let result = FormulaText.searchRanges(of: query, in: textView.string,
+                                              formulas: formulas)
         searchRanges = result.ranges
         searchTruncated = result.truncated
         searchCount = result.ranges.count
@@ -934,6 +939,27 @@ final class MarkdownTextController: ObservableObject {
     }
 }
 
+/// NSTextView que copia fórmula como LaTeX original: selecionar um trecho
+/// com fórmula e dar ⌘C leva `$x^2$` no texto, não só a imagem.
+private final class MarkdownNSTextView: NSTextView {
+    weak var controller: MarkdownTextController?
+
+    override func copy(_ sender: Any?) {
+        guard let controller, selectedRange.length > 0,
+              controller.formulas.contains(where: {
+                  NSIntersectionRange($0.range, selectedRange).length > 0
+              }) else {
+            super.copy(sender)
+            return
+        }
+        let expanded = FormulaText.expandSelection(
+            string, range: selectedRange, formulas: controller.formulas)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(expanded, forType: .string)
+    }
+}
+
 // MARK: - NSTextView com o documento renderizado
 
 private struct MarkdownTextView: NSViewRepresentable {
@@ -959,7 +985,9 @@ private struct MarkdownTextView: NSViewRepresentable {
         scrollView.drawsBackground = true
         scrollView.backgroundColor = .textBackgroundColor
 
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
+        let textView = MarkdownNSTextView(
+            frame: NSRect(x: 0, y: 0, width: 600, height: 600))
+        textView.controller = controller
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = true
@@ -1067,6 +1095,7 @@ private struct MarkdownTextView: NSViewRepresentable {
             let (attributed, sectionRanges) = renderer.render(document)
             storage.setAttributedString(attributed)
             controller.sectionRanges = sectionRanges
+            controller.formulas = Self.extractFormulas(from: storage)
             if let layoutManager = textView.layoutManager,
                let container = textView.textContainer {
                 layoutManager.ensureLayout(for: container)
@@ -1079,6 +1108,23 @@ private struct MarkdownTextView: NSViewRepresentable {
                                             max(0, sectionRanges.count - 1))
                 controller.goTo(section: pendingInitialSection ?? 0)
             }
+        }
+
+        private static func extractFormulas(
+            from storage: NSTextStorage) -> [RenderedFormula] {
+            var formulas: [RenderedFormula] = []
+            storage.enumerateAttribute(
+                .mathSource,
+                in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+                guard let source = value as? String else { return }
+                let display = storage.attribute(.mathDisplay,
+                                                at: range.location,
+                                                effectiveRange: nil) as? Bool
+                formulas.append(RenderedFormula(range: range,
+                                                source: source,
+                                                display: display ?? false))
+            }
+            return formulas
         }
 
         func applyPendingInitialScroll(scrollView: NSScrollView) {
@@ -1251,6 +1297,9 @@ private struct MarkdownRenderer {
             case .image(let alt, let destination):
                 result.append(renderImage(alt: alt, destination: destination,
                                           style: style))
+            case .math(let source, let display):
+                result.append(renderMath(source: source, display: display,
+                                         style: style))
             case .lineBreak:
                 result.append(NSAttributedString(string: "\n"))
             }
@@ -1271,6 +1320,54 @@ private struct MarkdownRenderer {
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
         }
         return NSAttributedString(string: text, attributes: attributes)
+    }
+
+    /// Fórmula desenhada como anexo alinhado à linha de base, com o
+    /// LaTeX original guardado nos atributos (busca, seleção, tooltip).
+    /// Fora do subconjunto do parser: texto original legível, com fundo
+    /// discreto para se distinguir do texto comum.
+    private func renderMath(source: String, display: Bool,
+                            style: InlineStyle) -> NSAttributedString {
+        let fontSize = display ? style.size * 1.12 : style.size
+        guard let rendered = MathRenderer.render(
+            source: source, display: display, fontSize: fontSize,
+            color: style.color, maxWidth: display ? 660 : 620) else {
+            var fallbackStyle = style
+            fallbackStyle.color = .labelColor
+            let text = NSMutableAttributedString(
+                string: display ? "$$\(source)$$" : "$\(source)$",
+                attributes: [
+                    .font: font(size: style.size * 0.92, monospace: true),
+                    .foregroundColor: NSColor.labelColor,
+                    .backgroundColor: NSColor.systemOrange
+                        .withAlphaComponent(0.12),
+                    .toolTip: "Fórmula fora do subconjunto suportado; "
+                        + "mostrando o LaTeX original",
+                ])
+            if let destination = fallbackStyle.linkDestination {
+                text.addAttribute(.link, value: destination,
+                                  range: NSRange(location: 0,
+                                                 length: text.length))
+            }
+            return text
+        }
+        let attachment = NSTextAttachment()
+        attachment.image = rendered.image
+        attachment.bounds = NSRect(
+            x: 0, y: -rendered.descent,
+            width: rendered.size.width, height: rendered.size.height)
+        let attributed = NSMutableAttributedString(attachment: attachment)
+        let range = NSRange(location: 0, length: attributed.length)
+        attributed.addAttribute(.mathSource, value: source, range: range)
+        attributed.addAttribute(.mathDisplay, value: display, range: range)
+        attributed.addAttribute(
+            .toolTip,
+            value: display ? "$$\(source)$$" : "$\(source)$",
+            range: range)
+        if let destination = style.linkDestination {
+            attributed.addAttribute(.link, value: destination, range: range)
+        }
+        return attributed
     }
 
     /// Imagem local relativa entra na página; remota/bloqueada/ausente vira
@@ -1425,6 +1522,21 @@ private struct MarkdownRenderer {
         case .table(let headers, let alignments, let rows):
             result.append(renderTable(headers: headers, alignments: alignments,
                                       rows: rows, quoteIndent: quoteIndent))
+
+        case .mathBlock(let source):
+            let text = NSMutableAttributedString(attributedString: renderMath(
+                source: source, display: true,
+                style: InlineStyle(size: baseSize,
+                                   color: quoteDepth > 0
+                                       ? .secondaryLabelColor : .labelColor)))
+            text.append(NSAttributedString(string: "\n"))
+            text.addAttribute(
+                .paragraphStyle,
+                value: paragraphStyle(spacingBefore: 10, spacingAfter: 12,
+                                      headIndent: quoteIndent,
+                                      alignment: .center),
+                range: NSRange(location: 0, length: text.length))
+            result.append(text)
 
         case .thematicBreak:
             let line = NSMutableAttributedString(attributedString: styledText(

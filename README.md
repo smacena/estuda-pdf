@@ -4,10 +4,11 @@ App nativo de macOS (SwiftUI + PDFKit) para estudar os PDFs e arquivos Markdown 
 O problema que ele resolve não é abrir PDF — é **estudar**: continuar de onde parou,
 registrar o avanço e manter constância.
 
-## O que tem no app (versão 2.3)
+## O que tem no app (versão 2.4)
 
 - **Biblioteca** com os cursos, capa (primeira página do PDF; selo MD no Markdown), total de páginas/seções e % estudado
-- **Markdown (.md/.markdown)** (novidade da v2.3): importar junto dos PDFs, leitura formatada (títulos, listas, código, tabelas, citações, imagens locais), busca, marcadores, notas e flashcard da seleção. O progresso é por **seções** (títulos do documento) em vez de páginas, e a meta diária conta seções nos arquivos Markdown. Editou o arquivo fora do app? Ele relê ao voltar para a janela (ou pelo botão de recarregar) sem apagar progresso, notas nem marcadores. Imagem remota **não é baixada** (aparece um aviso no lugar) e HTML embutido é mostrado como texto, nunca executado
+- **Fórmulas LaTeX no Markdown** (novidade da v2.4): `$...$` no meio do texto e `$$...$$` em bloco (o formato que o MinerU gera ao converter PDF para Markdown) são desenhados como fórmula de verdade — fração empilhada, raiz, somatório e integral com limites, gregas, matrizes (`pmatrix`, `cases`, `aligned`), `\left( \right)`, `\text{...}` e sub/sobrescritos aninhados. Tudo offline, sem dependência externa: nenhum comando LaTeX é executado, e fórmula fora do subconjunto suportado aparece como o texto original, legível. A busca encontra o texto da fórmula, e selecionar/copiar um trecho com fórmula leva o LaTeX original (bom para flashcard). Preço em reais ("R$ 10") não vira fórmula
+- **Markdown (.md/.markdown)** (desde a v2.3): importar junto dos PDFs, leitura formatada (títulos, listas, código, tabelas, citações, imagens locais), busca, marcadores, notas e flashcard da seleção. O progresso é por **seções** (títulos do documento) em vez de páginas, e a meta diária conta seções nos arquivos Markdown. Editou o arquivo fora do app? Ele relê ao voltar para a janela (ou pelo botão de recarregar) sem apagar progresso, notas nem marcadores. Imagem remota **não é baixada** (aparece um aviso no lugar) e HTML embutido é mostrado como texto, nunca executado
 - **Leitor que reabre exatamente na página onde você parou**
 - **Marcar página como estudada** (ou "marcar até aqui") e **registrar exercícios feitos**
 - **Marcadores e anotações por página**
@@ -182,6 +183,8 @@ Sources/EstudaPDF/
   ReaderView.swift             leitor de PDF, busca, marcadores, notas e progresso
   MarkdownReaderView.swift     leitor de Markdown (seções no lugar de páginas)
   Markdown.swift               parser de Markdown e políticas de link/imagem — testável
+  LaTeX.swift                  parser do subconjunto de LaTeX das fórmulas — testável
+  MathRendering.swift          desenho das fórmulas (fração, raiz, matriz…) no leitor
   PDFKitView.swift             ponte SwiftUI ↔ PDFKit
   Pomodoro.swift               timer Pomodoro
   ActivityTracking.swift       ociosidade de teclado/mouse (contagem de minutos)
@@ -193,7 +196,7 @@ Sources/EstudaPDF/
   FlashcardsView.swift         sessão de revisão e lista de cartões
   Theme.swift                  identidade visual (laranja, cartões, barras)
 Testes/
-  main.swift                   suíte de testes de lógica (477 verificações)
+  main.swift                   suíte de testes de lógica (520 verificações)
   run-tests.sh                 roda parse + testes + checagens do script
 ```
 
@@ -209,14 +212,16 @@ toolchain Swift instalada:
 
 Ela confere a sintaxe de todos os arquivos Swift, faz typecheck da lógica
 pura com warnings como erros, compila e executa os testes de lógica
-(**477 verificações**, em `-Onone` e em `-O`) e valida os scripts
+(**520 verificações**, em `-Onone` e em `-O`) e valida os scripts
 (`bash -n`, shellcheck se houver, argumentos inválidos do `criar-app.sh`).
 A cobertura inclui: sequências longas e invariantes do agendador de revisão
 espaçada, decode tolerante com JSON truncado/tipos errados/números extremos,
 streak e poda de atividade nas bordas (virada de ano, ano bissexto, fusos
 extremos), progresso e clamps, decisões do Pomodoro, normalização do texto
 selecionado, busca/ordenação da biblioteca, parser de Markdown (seções,
-listas, tabelas, links, imagens, políticas de segurança) e round-trip de uma biblioteca
+listas, tabelas, links, imagens, políticas de segurança), parser de
+fórmulas LaTeX (estrutura, casos do MinerU, inválidas, preço em reais,
+comandos perigosos inertes, tetos contra fórmula patológica) e round-trip de uma biblioteca
 grande sintética (50 livros, 500 flashcards, 365 dias de atividade).
 O que ela **não** substitui é compilar o app inteiro no Xcode/macOS:
 SwiftUI e PDFKit só existem no Mac — essa confirmação é o build no

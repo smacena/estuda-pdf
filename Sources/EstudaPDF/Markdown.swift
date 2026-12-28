@@ -26,6 +26,9 @@ indirect enum MarkdownInline: Equatable {
     case strikethrough([MarkdownInline])
     case link(text: [MarkdownInline], destination: String)
     case image(alt: String, destination: String)
+    /// Fórmula LaTeX (`$...$`, ou `$$...$$`/`\[...\]` com display).
+    /// Guarda o fonte original: busca, seleção e fallback usam ele.
+    case math(source: String, display: Bool)
     case lineBreak
 
     var plainText: String {
@@ -37,6 +40,8 @@ indirect enum MarkdownInline: Equatable {
             return children.map(\.plainText).joined()
         case .image(let alt, _):
             return alt
+        case .math(let source, let display):
+            return display ? "$$\(source)$$" : "$\(source)$"
         case .lineBreak:
             return "\n"
         }
@@ -67,6 +72,8 @@ indirect enum MarkdownBlock: Equatable {
                alignments: [MarkdownTableAlignment],
                rows: [[[MarkdownInline]]])
     case thematicBreak
+    /// Bloco `$$...$$` sozinho no parágrafo (formato do MinerU).
+    case mathBlock(source: String)
 
     var plainText: String {
         switch self {
@@ -88,6 +95,8 @@ indirect enum MarkdownBlock: Equatable {
             return ([headerText] + rowText).joined(separator: "\n")
         case .thematicBreak:
             return ""
+        case .mathBlock(let source):
+            return "$$\(source)$$"
         }
     }
 }
@@ -129,6 +138,8 @@ struct MarkdownDocument: Equatable {
                 }
             case .blockquote(let blocks):
                 return blocks.contains(where: blockHasImage)
+            case .mathBlock:
+                return true
             case .list, .codeBlock, .table, .thematicBreak:
                 return false
             }
@@ -499,7 +510,9 @@ private struct BlockParser {
             }
             blockCount += 1
 
-            if let fence = MarkdownParser.fenceStart(trimmed) {
+            if let math = displayMathStart(trimmed) {
+                blocks.append(parseDisplayMath(opening: math))
+            } else if let fence = MarkdownParser.fenceStart(trimmed) {
                 blocks.append(parseFencedCode(marker: fence.marker,
                                               language: fence.language))
             } else if let heading = atxHeading(trimmed) {
@@ -568,6 +581,52 @@ private struct BlockParser {
         }
         return .codeBlock(language: language,
                           text: codeLines.joined(separator: "\n"))
+    }
+
+    /// Abertura de fórmula em bloco: `$$` ou `\[` no começo da linha.
+    private func displayMathStart(_ trimmed: String) -> String? {
+        if trimmed.hasPrefix("$$") { return "$$" }
+        if trimmed.hasPrefix("\\[") { return "\\[" }
+        return nil
+    }
+
+    /// `$$ ... $$` em uma ou várias linhas. Sem fechamento, volta a ser
+    /// parágrafo comum (texto original visível, nada some).
+    private mutating func parseDisplayMath(opening: String) -> MarkdownBlock {
+        let closing = opening == "$$" ? "$$" : "\\]"
+        let firstLine = lines[index].trimmingCharacters(in: .whitespaces)
+        var rest = String(firstLine.dropFirst(opening.count))
+        var collected: [String] = []
+        var cursor = index
+        while true {
+            if let closeRange = rest.range(of: closing) {
+                let before = String(rest[..<closeRange.lowerBound])
+                if !before.trimmingCharacters(in: .whitespaces).isEmpty {
+                    collected.append(before)
+                }
+                let after = String(rest[closeRange.upperBound...])
+                    .trimmingCharacters(in: .whitespaces)
+                index = cursor + 1
+                let source = collected.joined(separator: "\n")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if source.isEmpty {
+                    return .paragraph(inline(firstLine))
+                }
+                if after.isEmpty {
+                    return .mathBlock(source: source)
+                }
+                // Texto depois do fechamento na mesma linha: a fórmula
+                // entra inline no parágrafo, sem perder o resto.
+                return .paragraph(inline("$$\(source)$$ \(after)"))
+            }
+            collected.append(rest)
+            cursor += 1
+            guard cursor < lines.count, collected.count <= 500 else {
+                // Sem fechamento: parágrafo comum a partir daqui.
+                return parseParagraph()
+            }
+            rest = lines[cursor]
+        }
     }
 
     private mutating func parseIndentedCode() -> MarkdownBlock {
@@ -792,7 +851,8 @@ private struct BlockParser {
                     return .heading(level: level, inlines: inline(paragraphLines[0]))
                 }
                 // Outro bloco começando encerra o parágrafo.
-                if MarkdownParser.fenceStart(trimmed) != nil
+                if displayMathStart(trimmed) != nil
+                    || MarkdownParser.fenceStart(trimmed) != nil
                     || atxHeading(trimmed) != nil
                     || trimmed.hasPrefix(">")
                     || isThematicBreak(trimmed)
@@ -843,6 +903,11 @@ private struct InlineParser {
             let character = characters[position]
             switch character {
             case "\\":
+                if let math = parseBracketMath() {
+                    flush()
+                    result.append(math)
+                    continue
+                }
                 if position + 1 < characters.count {
                     let next = characters[position + 1]
                     if next == "\n" {
@@ -851,7 +916,7 @@ private struct InlineParser {
                         position += 2
                         continue
                     }
-                    if "\\`*_{}[]()#+-.!|~<>".contains(next) {
+                    if "\\`*_{}[]()#+-.!|~<>$".contains(next) {
                         buffer.append(next)
                         position += 2
                         continue
@@ -870,6 +935,15 @@ private struct InlineParser {
                     buffer.append(" ")
                 }
                 position += 1
+
+            case "$":
+                if let math = parseDollarMath(buffer: buffer) {
+                    flush()
+                    result.append(math)
+                } else {
+                    buffer.append(character)
+                    position += 1
+                }
 
             case "`":
                 if let code = parseCodeSpan() {
@@ -986,6 +1060,99 @@ private struct InlineParser {
             position += 1
         }
         position = characters.count
+    }
+
+    /// `\(...\)` inline e `\[...\]` display.
+    private mutating func parseBracketMath() -> MarkdownInline? {
+        guard peek(1) == "(" || peek(1) == "[" else { return nil }
+        let display = peek(1) == "["
+        let closing: Character = display ? "]" : ")"
+        var cursor = position + 2
+        var content = ""
+        while cursor + 1 < characters.count, content.count <= 3_000 {
+            if characters[cursor] == "\\", characters[cursor + 1] == closing {
+                let source = content.trimmingCharacters(
+                    in: .whitespacesAndNewlines)
+                guard !source.isEmpty else { return nil }
+                position = cursor + 2
+                return .math(source: source, display: display)
+            }
+            content.append(characters[cursor])
+            cursor += 1
+        }
+        return nil
+    }
+
+    /// `$...$` e `$$...$$`. Regras para não confundir com preço: o `$` de
+    /// abertura não vem colado em letra/dígito ("R$10"), não é seguido de
+    /// espaço ("R$ 10"), o fechamento não é precedido de espaço nem
+    /// seguido de dígito, e o conteúdo precisa parecer fórmula (letra,
+    /// comando ou operador) — "$10,00$" continua texto.
+    private mutating func parseDollarMath(buffer: String) -> MarkdownInline? {
+        if let last = buffer.last, last.isLetter || last.isNumber {
+            return nil
+        }
+        let display = peek(1) == "$"
+        let openingLength = display ? 2 : 1
+        guard let first = peek(openingLength), !first.isWhitespace,
+              first != "$" else { return nil }
+        var cursor = position + openingLength
+        var content = ""
+        while cursor < characters.count, content.count <= 3_000 {
+            let character = characters[cursor]
+            if character == "\\", cursor + 1 < characters.count {
+                content.append(character)
+                content.append(characters[cursor + 1])
+                cursor += 2
+                continue
+            }
+            if character == "$" {
+                if display {
+                    guard peekAt(cursor + 1) == "$" else {
+                        content.append(character)
+                        cursor += 1
+                        continue
+                    }
+                }
+                let source = content.trimmingCharacters(
+                    in: .whitespacesAndNewlines)
+                guard Self.looksLikeMath(source),
+                      !content.hasSuffix(" "), !content.hasSuffix("\n")
+                else { return nil }
+                if let after = peekAt(cursor + openingLength),
+                   after.isNumber {
+                    return nil
+                }
+                position = cursor + openingLength
+                return .math(source: source, display: display)
+            }
+            if character == "\n", !display {
+                return nil  // fórmula inline não atravessa linha
+            }
+            content.append(character)
+            cursor += 1
+        }
+        return nil
+    }
+
+    private func peekAt(_ index: Int) -> Character? {
+        index < characters.count ? characters[index] : nil
+    }
+
+    private static func looksLikeMath(_ source: String) -> Bool {
+        guard !source.isEmpty else { return false }
+        let hasLetterOrCommand = source.contains {
+            $0.isLetter || $0 == "\\"
+        }
+        guard hasLetterOrCommand else { return false }
+        // Com espaços e sem nenhum sinal matemático, é frase entre cifrões
+        // ("$10 e R$20"), não fórmula.
+        if source.contains(" ") {
+            return source.contains {
+                "\\^_=< >+*/(){}[]|".contains($0) && $0 != " "
+            }
+        }
+        return true
     }
 
     private mutating func parseCodeSpan() -> String? {

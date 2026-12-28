@@ -1590,6 +1590,189 @@ checkEqual("MD encolhido preserva nota além do total", shrunkMD.notes.count, 1)
 checkEqual("MD encolhido nota fora da exibição", shrunkMD.visibleNotes.count, 0)
 
 
+// MARK: - Fórmulas LaTeX no Markdown
+
+func mathSources(_ source: String) -> [String] {
+    var found: [String] = []
+    func walkInlines(_ inlines: [MarkdownInline]) {
+        for inline in inlines {
+            switch inline {
+            case .math(let mathSource, _):
+                found.append(mathSource)
+            case .strong(let children), .emphasis(let children),
+                 .strikethrough(let children), .link(let children, _):
+                walkInlines(children)
+            default:
+                break
+            }
+        }
+    }
+    func walkBlocks(_ blocks: [MarkdownBlock]) {
+        for block in blocks {
+            switch block {
+            case .heading(_, let inlines), .paragraph(let inlines):
+                walkInlines(inlines)
+            case .list(let items):
+                items.forEach { walkInlines($0.inlines) }
+            case .blockquote(let inner):
+                walkBlocks(inner)
+            case .table(let headers, _, let rows):
+                headers.forEach(walkInlines)
+                rows.forEach { $0.forEach(walkInlines) }
+            case .mathBlock(let mathSource):
+                found.append(mathSource)
+            case .codeBlock, .thematicBreak:
+                break
+            }
+        }
+    }
+    for section in MarkdownParser.parse(source).sections {
+        walkBlocks(section.blocks)
+    }
+    return found
+}
+
+// Fixture no formato do MinerU (arquivo de teste do leitor).
+let mineruDoc = """
+# Teste
+
+Inline: a distância entre $P=(x_1,y_1)$ e $Q=(x_2,y_2)$ é $d(P,Q)=\\sqrt{(x_2-x_1)^2+(y_2-y_1)^2}$.
+
+$$
+\\|\\vec{a}\\|^2 - k^2\\|\\vec{b}\\|^2 = 0
+$$
+
+$$
+\\begin{matrix}
+1 & 2 & 3 \\\\
+4 & 5 & 6 \\\\
+7 & 8 & 9
+\\end{matrix}
+$$
+"""
+checkEqual("LaTeX MinerU: fórmulas encontradas", mathSources(mineruDoc).count, 5)
+check("LaTeX MinerU: todas parseiam",
+      mathSources(mineruDoc).allSatisfy { LaTeXParser.parse($0) != nil })
+
+// Estrutura da árvore.
+checkEqual("LaTeX fração",
+           LaTeXParser.parse("\\frac{a}{b}"),
+           .row([.fraction(numerator: .row([.text("a", style: .variable)]),
+                           denominator: .row([.text("b", style: .variable)]),
+                           rule: true)]))
+check("LaTeX raiz com índice",
+      LaTeXParser.parse("\\sqrt[3]{x}") != nil)
+check("LaTeX somatório com limites", {
+    guard case .row(let items)? = LaTeXParser.parse("\\sum_{i=1}^{n} i"),
+          case .bigOperator("∑", let lower, let upper, true) = items[0]
+    else { return false }
+    return lower != nil && upper != nil
+}())
+check("LaTeX integral limites ao lado", {
+    guard case .row(let items)? = LaTeXParser.parse("\\int_0^1 f(x) dx"),
+          case .bigOperator("∫", let lower, let upper, false) = items[0]
+    else { return false }
+    return lower != nil && upper != nil
+}())
+check("LaTeX sub e sobre juntos",
+      LaTeXParser.parse("x_i^2") == LaTeXParser.parse("x^2_i"))
+check("LaTeX gregas e operadores",
+      LaTeXParser.parse("\\alpha\\beta\\pi\\theta \\cdot \\times \\leq \\geq \\neq \\infty \\rightarrow") != nil)
+check("LaTeX pmatrix", {
+    guard case .row(let items)? = LaTeXParser.parse(
+        "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"),
+          case .matrix(.parentheses, let rows) = items[0]
+    else { return false }
+    return rows.count == 2 && rows[0].count == 2
+}())
+check("LaTeX cases e aligned",
+      LaTeXParser.parse("\\begin{cases} x & a>0 \\\\ -x & a<0 \\end{cases}") != nil
+        && LaTeXParser.parse("\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}") != nil)
+check("LaTeX left/right e text",
+      LaTeXParser.parse("\\left(\\frac{a}{b}\\right) \\text{ se } x>0") != nil)
+check("LaTeX aninhado profundo",
+      LaTeXParser.parse("\\frac{\\sqrt{x^{2}+y_{i}^{2}}}{\\sum_{k=1}^{n} a_k}") != nil)
+check("LaTeX mathbb e funções",
+      LaTeXParser.parse("\\mathbb{R} \\sin x + \\lim_{x \\to 0} f(x)") != nil)
+check("LaTeX binom e chapéu",
+      LaTeXParser.parse("\\binom{n}{k} \\hat{x} \\bar{y} \\tilde{z}") != nil)
+
+// Inválidas e fora do subconjunto: nil (leitor mostra o original).
+check("LaTeX comando desconhecido cai para texto",
+      LaTeXParser.parse("\\comandoqueexistenao{x}") == nil)
+check("LaTeX input inerte (fallback)",
+      LaTeXParser.parse("\\input{/etc/passwd}") == nil)
+check("LaTeX href inerte (fallback)",
+      LaTeXParser.parse("\\href{https://exemplo.com}{x}") == nil)
+check("LaTeX write inerte (fallback)",
+      LaTeXParser.parse("\\write18{rm -rf}") == nil)
+check("LaTeX chave sem fechar", LaTeXParser.parse("\\frac{a}{b") == nil)
+check("LaTeX script sem base", LaTeXParser.parse("^2") == nil)
+check("LaTeX script repetido", LaTeXParser.parse("x^2^3") == nil)
+check("LaTeX ambiente sem fim",
+      LaTeXParser.parse("\\begin{pmatrix} a") == nil)
+check("LaTeX vazio", LaTeXParser.parse("   ") == nil)
+check("LaTeX profundidade patológica",
+      LaTeXParser.parse(String(repeating: "\\frac{", count: 200) + "x"
+                        + String(repeating: "}{y}", count: 200)) == nil)
+check("LaTeX tamanho patológico",
+      LaTeXParser.parse(String(repeating: "x+", count: 5_000)) == nil)
+
+// Cifrão que não é fórmula.
+checkEqual("MD preço não vira fórmula",
+           mathSources("Custa R$ 10 e R$ 20 no total.").count, 0)
+checkEqual("MD preço colado não vira fórmula",
+           mathSources("Custa R$10,00 e R$20,00.").count, 0)
+checkEqual("MD frase entre cifrões não vira fórmula",
+           mathSources("Ele pagou $10 e R$20 ontem.").count, 0)
+checkEqual("MD cifrão escapado",
+           mathSources("Preço: \\$x\\$ literal.").count, 0)
+check("MD cifrão escapado aparece no texto",
+      mdPlain("Preço: \\$x\\$ literal.").contains("$x$"))
+checkEqual("MD código inline não interpreta fórmula",
+           mathSources("Use `$x^2$` no código.").count, 0)
+checkEqual("MD bloco de código não interpreta fórmula",
+           mathSources("```\n$x^2$\n```").count, 0)
+checkEqual("MD fórmula inline simples",
+           mathSources("Vale $x^2 + y^2 = r^2$ aqui."), ["x^2 + y^2 = r^2"])
+checkEqual("MD fórmula display na linha",
+           mathSources("$$\\frac{a}{b} = \\sqrt{c}$$"), ["\\frac{a}{b} = \\sqrt{c}"])
+checkEqual("MD fórmula display multilinha",
+           mathSources("$$\na+b\n$$").count, 1)
+checkEqual("MD display sem fechar vira texto",
+           mathSources("$$\na+b\n\nTexto depois.").count, 0)
+checkEqual("MD parênteses LaTeX",
+           mathSources("Vale \\(x_i\\) e \\[y_j\\].").count, 2)
+checkEqual("MD fórmula em lista e tabela",
+           mathSources("- item $a_1$\n\n| C | E |\n|---|---|\n| elipse | $x^2/a^2=1$ |").count, 2)
+check("MD texto puro guarda a fórmula",
+      mdPlain("Vale $x^2$ aqui.").contains("$x^2$"))
+
+// Busca e seleção sobre a fórmula renderizada.
+let renderedText = "antes \u{FFFC} depois"
+let renderedFormulas = [RenderedFormula(
+    range: NSRange(location: 6, length: 1),
+    source: "\\frac{a}{b}", display: false)]
+checkEqual("Busca acha termo dentro da fórmula",
+           FormulaText.searchRanges(of: "frac", in: renderedText,
+                                    formulas: renderedFormulas).ranges,
+           [NSRange(location: 6, length: 1)])
+checkEqual("Busca comum continua funcionando",
+           FormulaText.searchRanges(of: "depois", in: renderedText,
+                                    formulas: renderedFormulas).ranges.count, 1)
+checkEqual("Seleção expande para o LaTeX original",
+           FormulaText.expandSelection(
+               renderedText,
+               range: NSRange(location: 0, length: 14),
+               formulas: renderedFormulas),
+           "antes $\\frac{a}{b}$ depois")
+checkEqual("Seleção sem fórmula intacta",
+           FormulaText.expandSelection(
+               renderedText,
+               range: NSRange(location: 8, length: 6),
+               formulas: renderedFormulas),
+           "depois")
+
 print("")
 print("\(checks - failures)/\(checks) verificações passaram")
 if failures > 0 {
