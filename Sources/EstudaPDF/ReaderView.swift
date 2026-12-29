@@ -20,7 +20,11 @@ struct ReaderView: View {
     @State private var dwellWork: DispatchWorkItem?
     @State private var searchText = ""
     @State private var showInspector = true
-    @State private var inspectorTab: InspectorTab = .outline
+    // Padrão pré-marcado: a aba do painel fica como foi deixada.
+    @AppStorage("readerInspectorTab") private var inspectorTab: InspectorTab = .outline
+    @State private var pageInputHint: String?
+    /// Valor do campo quando o aviso foi dado: editar o campo esconde o aviso.
+    @State private var pageInputHintFor: String?
     @State private var noteDraft = ""
     @State private var showingRelink = false
     @State private var showingResetConfirm = false
@@ -81,7 +85,7 @@ struct ReaderView: View {
             noteSaveWork?.cancel()
             saveNoteDraft()
             store.savePosition(id: bookID, page: currentPage)
-            store.flushSave()
+            store.flushSaveAndWait()
         }
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -178,6 +182,14 @@ struct ReaderView: View {
                                })
                     .id("\(url.path)-\(reloadToken)")
 
+                    if !controller.documentLoaded,
+                       controller.loadErrorMessage == nil {
+                        // Tela esqueleto na forma da página, com a etapa:
+                        // abrir PDF grande não é tela congelada nem rodinha.
+                        ReaderSkeletonView(
+                            caption: "Abrindo \(book.title) na página \(min(initialPage + 1, max(book.totalPages, 1))) de \(book.totalPages)…")
+                    }
+
                     if let message = controller.loadErrorMessage {
                         loadErrorView(message: message)
                     }
@@ -249,14 +261,14 @@ struct ReaderView: View {
                 .help("Cria um flashcard a partir do texto selecionado no PDF")
 
                 Button {
-                    store.addBookmark(id: bookID, page: currentPage)
+                    store.toggleBookmark(id: bookID, page: currentPage)
                 } label: {
                     Image(systemName: book.bookmarks.contains(where: { $0.page == currentPage })
                           ? "bookmark.fill" : "bookmark")
                 }
                 .keyboardShortcut("b", modifiers: .command)
-                .help("Adicionar marcador nesta página (⌘B)")
-                .accessibilityLabel("Adicionar marcador nesta página")
+                .help("Marcar/desmarcar esta página (⌘B)")
+                .accessibilityLabel("Marcar ou desmarcar esta página")
 
                 Button {
                     showInspector.toggle()
@@ -280,12 +292,22 @@ struct ReaderView: View {
                     .frame(width: 52)
                     .multilineTextAlignment(.center)
                     .onSubmit {
-                        if let value = Int(pageInput.trimmingCharacters(in: .whitespaces)),
-                           value >= 1, value <= book.totalPages {
+                        // Postel: "p. 12", " 12 " e "12/300" valem; fora
+                        // do intervalo vai ao extremo e avisa na hora.
+                        switch StudyLogic.parsePageInput(pageInput,
+                                                         totalPages: book.totalPages) {
+                        case .value(let value):
                             controller.goTo(page: value - 1)
                             pageInput = "\(value)"
-                        } else {
+                        case .clamped(let value, let requested):
+                            controller.goTo(page: value - 1)
+                            pageInput = "\(value)"
+                            pageInputHint = "Só vai até \(book.totalPages): fui para a página \(value) (você pediu \(requested))."
+                            pageInputHintFor = pageInput
+                        case .invalid:
                             pageInput = "\(currentPage + 1)"
+                            pageInputHint = "Digite o número da página (1 a \(book.totalPages))."
+                            pageInputHintFor = pageInput
                         }
                     }
 
@@ -340,8 +362,14 @@ struct ReaderView: View {
                         }
 
                     if controller.isSearching {
+                        // Mostra o trabalho: quantos já achou, não só girar.
                         ProgressView()
                             .controlSize(.small)
+                        Text(StudyLogic.searchProgressLabel(
+                            found: controller.searchCount))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
                     }
                     if !controller.isSearching, controller.searchCount == 0,
                        controller.hasSearched, !searchText.isEmpty {
@@ -350,7 +378,7 @@ struct ReaderView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize()
                     }
-                    if controller.searchCount > 0 {
+                    if !controller.isSearching, controller.searchCount > 0 {
                         Text("\(controller.searchIndex + 1)/\(controller.searchCount)\(controller.searchTruncated ? "+" : "")")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -382,6 +410,13 @@ struct ReaderView: View {
                 }
             }
             .buttonStyle(.borderless)
+
+            if let pageInputHint, pageInput == pageInputHintFor {
+                Text(pageInputHint)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -419,14 +454,7 @@ struct ReaderView: View {
         Group {
             let items = controller.outline
             if !controller.documentLoaded && controller.loadErrorMessage == nil {
-                VStack(spacing: 8) {
-                    ProgressView()
-                    Text("Carregando índice…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding()
+                OutlineSkeletonView()
             } else if items.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "list.bullet")

@@ -58,7 +58,23 @@ struct RenameBookSheet: View {
             TextField("Título", text: $draft)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 360)
-                .onSubmit { onSave(book) }
+                .onSubmit {
+                    if !StudyLogic.cleanedTitle(draft).isEmpty {
+                        onSave(book)
+                    }
+                }
+            // Validação na hora: diz o problema enquanto digita, e mostra
+            // como o título vai ficar depois de arrumar os espaços.
+            if StudyLogic.cleanedTitle(draft).isEmpty {
+                Text("O título não pode ficar vazio.")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            } else if StudyLogic.cleanedTitle(draft) != draft {
+                Text("Vai ficar: \(StudyLogic.cleanedTitle(draft))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
             HStack {
                 Spacer()
                 Button("Cancelar") { onCancel() }
@@ -66,8 +82,7 @@ struct RenameBookSheet: View {
                 Button("Salvar") { onSave(book) }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(draft.trimmingCharacters(
-                        in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(StudyLogic.cleanedTitle(draft).isEmpty)
             }
         }
         .padding(22)
@@ -181,23 +196,39 @@ struct ContentView: View {
             handleDrop(providers)
         }
         .overlay(alignment: .bottom) {
-            if store.isImporting {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Importando arquivos…")
-                        .font(.callout)
+            if store.isImporting, let progress = store.importProgress {
+                // Ilusão do trabalho + espera com prazo: etapa atual, nome
+                // do arquivo, barra com a fração real e quantos faltam.
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(progress.label)
+                            .font(.callout)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 12)
+                        Text("\(Int(progress.fraction * 100))%")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    ThinProgressBar(fraction: progress.fraction)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.regularMaterial, in: Capsule())
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .frame(width: 460)
+                .background(.regularMaterial,
+                            in: RoundedRectangle(cornerRadius: 14))
+                .shadow(color: Color.black.opacity(0.18), radius: 10, y: 4)
                 .padding(.bottom, 16)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(progress.label)
             }
         }
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.willTerminateNotification)) { _ in
             // Credita o foco decorrido e grava tudo antes de encerrar.
             pomodoro.creditElapsedOnTerminate()
-            store.flushSave()
+            store.flushSaveAndWait()
         }
         .onAppear {
             let settings = store.data.settings

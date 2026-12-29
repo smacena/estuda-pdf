@@ -65,6 +65,112 @@ struct ThinProgressBar: View {
     }
 }
 
+/// Bloco cinza da tela esqueleto: tem a forma do conteúdo que está vindo
+/// (linha de texto, título, capa), em vez de uma rodinha genérica. Pulsa
+/// de leve para mostrar que está trabalhando, sem distrair da leitura.
+struct SkeletonBlock: View {
+    var width: CGFloat? = nil
+    var height: CGFloat = 14
+    var cornerRadius: CGFloat = 5
+
+    @State private var pulsing = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius)
+            .fill(Color.secondary.opacity(pulsing ? 0.16 : 0.28))
+            .frame(width: width, height: height)
+            .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.9).repeatForever(
+                    autoreverses: true)) {
+                    pulsing = true
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Esqueleto do leitor enquanto o documento abre: página com título e
+/// linhas, na forma do que vai aparecer, com a etapa escrita embaixo
+/// (mostrar o trabalho, não só girar).
+struct ReaderSkeletonView: View {
+    let caption: String
+
+    var body: some View {
+        VStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 14) {
+                SkeletonBlock(width: 280, height: 26, cornerRadius: 7)
+                SkeletonBlock(width: 180, height: 16)
+                Spacer().frame(height: 10)
+                ForEach(0..<9, id: \.self) { line in
+                    SkeletonBlock(width: line == 8 ? 240 : nil)
+                }
+                Spacer().frame(height: 6)
+                SkeletonBlock(width: 220, height: 20, cornerRadius: 6)
+                ForEach(0..<5, id: \.self) { line in
+                    SkeletonBlock(width: line == 4 ? 300 : nil)
+                }
+            }
+            .padding(36)
+            .frame(maxWidth: 640, alignment: .leading)
+            .estudaCard(cornerRadius: 10)
+
+            Text(caption)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(caption)
+    }
+}
+
+/// Esqueleto do índice enquanto o documento carrega: linhas na forma dos
+/// itens do sumário.
+struct OutlineSkeletonView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(0..<8, id: \.self) { row in
+                HStack(spacing: 10) {
+                    SkeletonBlock(width: row % 3 == 0 ? 150 : 110, height: 13)
+                    Spacer()
+                    SkeletonBlock(width: 24, height: 13)
+                }
+                .padding(.leading, CGFloat(row % 3) * 14)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Esqueleto de cartão de livro, mostrado na biblioteca durante a
+/// importação: a grade já ganha a forma dos livros que estão entrando.
+struct BookCardSkeletonView: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            SkeletonBlock(width: 96, height: 132, cornerRadius: 10)
+            VStack(alignment: .leading, spacing: 10) {
+                SkeletonBlock(width: 210, height: 18, cornerRadius: 6)
+                SkeletonBlock(width: 130, height: 14)
+                SkeletonBlock(width: 160, height: 12)
+                Spacer(minLength: 8)
+                SkeletonBlock(height: 6, cornerRadius: 3)
+                SkeletonBlock(width: 90, height: 14)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, minHeight: 164, alignment: .leading)
+        .estudaCard(cornerRadius: 18)
+        .accessibilityHidden(true)
+    }
+}
+
 extension View {
     /// Cartão arredondado com borda sutil e sombra leve, claro e escuro.
     func estudaCard(cornerRadius: CGFloat = 16) -> some View {

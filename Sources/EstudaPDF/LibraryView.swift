@@ -10,15 +10,23 @@ struct LibraryView: View {
     @State private var bookToRename: Book?
     @State private var renameDraft = ""
     @State private var searchText = ""
-    @State private var sort: LibrarySortOrder = .recent
+    // Padrão pré-marcado: a ordenação escolhida fica para a próxima vez.
+    @AppStorage("librarySortOrder") private var sort: LibrarySortOrder = .recent
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+            // Lazy: com muitos livros, só o que está na tela é montado;
+            // o resto aparece conforme rola (mostrar aos poucos).
+            LazyVStack(alignment: .leading, spacing: 22) {
                 header
                 dashboard
+                if store.isImporting {
+                    importSkeleton
+                }
                 if store.data.books.isEmpty {
-                    emptyState
+                    if !store.isImporting {
+                        emptyState
+                    }
                 } else if visibleBooks.isEmpty {
                     noResultsState
                 } else {
@@ -42,6 +50,23 @@ struct LibraryView: View {
     private func saveRename(_ book: Book) {
         store.renameBook(id: book.id, title: renameDraft)
         bookToRename = nil
+    }
+
+    /// Cartões esqueleto na forma dos livros enquanto a importação lê os
+    /// arquivos: a grade já mostra onde eles vão entrar.
+    private var importSkeleton: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Importando…")
+                .font(.title3.weight(.semibold))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 16)],
+                      spacing: 16) {
+                ForEach(0..<min(max(store.importProgress?.total ?? 1, 1), 4),
+                        id: \.self) { _ in
+                    BookCardSkeletonView()
+                }
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     // MARK: - Busca e ordenação (locais, sem mudar o modelo)
@@ -168,6 +193,14 @@ struct LibraryView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Meus livros")
                     .font(.title3.weight(.semibold))
+                if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    // Resultado da busca na hora, enquanto digita.
+                    Text(visibleBooks.count == 1
+                         ? "1 livro encontrado"
+                         : "\(visibleBooks.count) livros encontrados")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Text("\(store.totalStudiedPages) páginas/seções estudadas no total")
                     .font(.caption)
@@ -317,6 +350,8 @@ private struct BookCard: View {
     let onOpen: () -> Void
 
     @State private var coverImage: NSImage?
+    /// Caminho para o qual a capa atual foi gerada (relink troca o arquivo).
+    @State private var coverPath: String?
     @State private var isHovering = false
     @State private var fileMissing = false
 
@@ -394,35 +429,35 @@ private struct BookCard: View {
         .onHover { isHovering = $0 }
         .help("Abrir \(book.title)")
         .task(id: "\(book.id.uuidString)-\(book.path)") {
-            // Arquivo sumiu? Mostra o selo no cartão em vez de só descobrir
-            // ao abrir. A checagem roda mesmo com a capa em cache.
-            let resolved = store.resolveURL(for: book)
-            fileMissing = resolved == nil
-            // Markdown não tem capa de primeira página: selo próprio abaixo.
-            if book.isMarkdown {
-                coverImage = nil
-                return
-            }
             // Cache primeiro: rolar/voltar não regera a capa; falha também
             // fica registrada para não tentar de novo a cada aparição.
-            if let cached = store.cachedThumbnail(id: book.id) {
+            if !book.isMarkdown, coverPath != book.path,
+               let cached = store.cachedThumbnail(id: book.id) {
                 coverImage = cached
-                return
+                coverPath = book.path
             }
-            if store.thumbnailFailed(id: book.id) {
-                coverImage = nil
-                return
-            }
-            guard let url = resolved else {
-                coverImage = nil
-                return
-            }
-            let image = await Task.detached(priority: .utility) {
-                LibraryStore.makeThumbnail(url: url)
+            let needsThumbnail = !book.isMarkdown && coverPath != book.path
+                && !store.thumbnailFailed(id: book.id)
+            // Resolver o bookmark e gerar a capa fora da thread principal:
+            // cartão aparecendo na rolagem não trava a tela. Enquanto isso,
+            // o selo colorido com a inicial ocupa o lugar da capa.
+            let bookSnapshot = book
+            let result = await Task.detached(priority: .utility) {
+                () -> (missing: Bool, image: NSImage?) in
+                let resolved = LibraryStore.resolveURL(for: bookSnapshot)
+                guard let resolved else { return (true, nil) }
+                guard needsThumbnail else { return (false, nil) }
+                return (false, LibraryStore.makeThumbnail(url: resolved))
             }.value
             if !Task.isCancelled {
-                store.storeThumbnail(image, id: book.id)
-                coverImage = image
+                // Arquivo sumiu? Mostra o selo no cartão em vez de só
+                // descobrir ao abrir.
+                fileMissing = result.missing
+                if needsThumbnail {
+                    store.storeThumbnail(result.image, id: book.id)
+                    coverImage = result.image
+                    coverPath = book.path
+                }
             }
         }
     }

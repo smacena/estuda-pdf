@@ -537,21 +537,27 @@ struct FlashcardEditorView: View {
         _pageText = State(initialValue: initialPage.map { "\($0 + 1)" } ?? "")
     }
 
+    private var selectedBook: Book? {
+        books.first(where: { $0.id.uuidString == bookSelection })
+    }
+
+    /// Página/seção tolerante: "p. 12" vale; além do total do livro,
+    /// limita e avisa na hora em vez de só recusar.
+    private var pageResult: StudyLogic.TolerantNumberResult? {
+        if pageText.trimmingCharacters(in: .whitespaces).isEmpty {
+            return nil
+        }
+        let total = selectedBook?.totalPages ?? 0
+        return StudyLogic.parsePageInput(
+            pageText, totalPages: total > 0 ? total : 10_000_000)
+    }
+
     private var pageValue: Int? {
-        let trimmed = pageText.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty, let value = Int(trimmed), value >= 1 else { return nil }
-        return value - 1
+        pageResult?.resolvedValue.map { $0 - 1 }
     }
 
     private var pageIsInvalid: Bool {
-        let trimmed = pageText.trimmingCharacters(in: .whitespaces)
-        if !trimmed.isEmpty && pageValue == nil { return true }
-        if let pageValue,
-           let book = books.first(where: { $0.id.uuidString == bookSelection }),
-           book.totalPages > 0, pageValue >= book.totalPages {
-            return true
-        }
-        return false
+        pageResult == .invalid
     }
 
     private var canSave: Bool {
@@ -596,14 +602,25 @@ struct FlashcardEditorView: View {
                     TextField("Página/seção", text: $pageText)
                         .frame(width: 80)
                     if pageIsInvalid {
-                        Text("Número inválido")
+                        Text("Digite o número da página/seção.")
                             .font(.caption)
                             .foregroundStyle(.red)
+                    } else if case .clamped(let limited, let requested) = pageResult {
+                        Text("Só vai até \(limited): vou usar \(limited) (você pediu \(requested)).")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
 
             HStack {
+                if front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || back.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Frente e verso precisam de texto para salvar.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Cancelar") {
                     dismiss()

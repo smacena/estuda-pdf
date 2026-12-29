@@ -11,6 +11,34 @@ final class LibraryStore: ObservableObject {
     @Published var lastSaveError: String?
     /// True enquanto arquivos importados são lidos fora da thread principal.
     @Published private(set) var isImporting = false
+    /// Etapa atual da importação (arquivo N de M e nome), para a tela
+    /// mostrar o trabalho e quanto falta em vez de uma rodinha genérica.
+    @Published private(set) var importProgress: ImportProgress?
+    /// Importações simultâneas (arrastar arquivos durante outra importação)
+    /// não apagam o indicador uma da outra ao terminar.
+    private var activeImports = 0
+
+    struct ImportProgress: Equatable {
+        /// Arquivo sendo lido agora (base 1); igual a `total` na organização.
+        var current: Int
+        var total: Int
+        var fileName: String
+        /// True na etapa final, aplicando o lote na biblioteca.
+        var organizing: Bool
+
+        var fraction: Double {
+            // Na organização todos os arquivos já foram lidos.
+            StudyLogic.importProgressFraction(
+                completed: organizing ? total : current - 1, total: total)
+        }
+
+        var label: String {
+            organizing
+                ? "Organizando a biblioteca…"
+                : StudyLogic.importProgressLabel(current: current, total: total,
+                                                 fileName: fileName)
+        }
+    }
 
     /// Falhas antes engolidas por `try?` (bookmark, backup, permissões)
     /// vão para o log do sistema, para dar para diagnosticar depois.
@@ -20,6 +48,12 @@ final class LibraryStore: ObservableObject {
     private var thumbnailCache: [UUID: NSImage] = [:]
     private var failedThumbnails: Set<UUID> = []
     private var saveWork: DispatchWorkItem?
+    /// Fila serial de gravação: codificar e escrever o JSON fora da thread
+    /// principal, para marcar página/nota/cartão refletir na tela na hora
+    /// (interface otimista) sem a escrita bloquear o clique. Serial para
+    /// duas gravações nunca se atropelarem fora de ordem.
+    private let saveQueue = DispatchQueue(label: "com.sandro.estudapdf.save",
+                                          qos: .utility)
     private var terminateObserver: NSObjectProtocol?
     private var dayChangeObserver: NSObjectProtocol?
 
@@ -39,7 +73,8 @@ final class LibraryStore: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.flushSave()
+            // Encerramento é a única hora de esperar a gravação terminar.
+            self?.flushSaveAndWait()
         }
         // Virada de meia-noite com o app aberto e ocioso: meta, sequência e
         // vencidos são computados a partir de "hoje" e precisam redesenhar.
@@ -126,26 +161,53 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Agenda a gravação coalescendo mudanças rápidas (virar várias páginas
-    /// não reescreve o JSON inteiro a cada página). `flushSave` grava já.
+    /// não reescreve o JSON inteiro a cada página). A escrita em si roda na
+    /// fila de gravação, fora da thread principal: a tela já refletiu a
+    /// mudança e nenhum clique espera o disco.
     private func save() {
         saveWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.writeToDisk() }
+        let work = DispatchWorkItem { [weak self] in self?.enqueueWrite() }
         saveWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
+    /// Grava já (sem esperar os 0,5 s do coalescimento), mas ainda fora da
+    /// thread principal. Para o encerramento do app, `flushSaveAndWait`.
     func flushSave() {
         saveWork?.cancel()
         saveWork = nil
-        writeToDisk()
+        enqueueWrite()
     }
 
-    private func writeToDisk() {
+    /// Grava e espera terminar. Só no encerramento: sair do app não pode
+    /// perder a última nota/cartão que ainda estava na fila.
+    func flushSaveAndWait() {
+        saveWork?.cancel()
+        saveWork = nil
+        let snapshot = data
+        saveQueue.sync { [weak self] in
+            self?.writeToDisk(snapshot)
+        }
+    }
+
+    private func enqueueWrite() {
+        // `data` é valor: a foto tirada aqui é o que será gravado, mesmo se
+        // a tela mudar de novo enquanto a fila trabalha. A fila serial
+        // garante que a foto mais nova nunca é sobrescrita pela anterior.
+        let snapshot = data
+        saveQueue.async { [weak self] in
+            self?.writeToDisk(snapshot)
+        }
+    }
+
+    /// Roda na fila de gravação. Erro de escrita volta para a thread
+    /// principal, que é onde o aviso é publicado.
+    private func writeToDisk(_ snapshot: LibraryData) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
-            let raw = try encoder.encode(data)
+            let raw = try encoder.encode(snapshot)
             if FileManager.default.fileExists(atPath: fileURL.path) {
                 // Backup rotativo do estado anterior: corrupção parcial,
                 // downgrade ou bug lógico não destroem a única cópia boa.
@@ -169,7 +231,10 @@ final class LibraryStore: ObservableObject {
                 Self.logger.error("Falha ao restringir permissão do library.json: \(error.localizedDescription, privacy: .public)")
             }
         } catch {
-            lastSaveError = "Não consegui salvar seu progresso: \(error.localizedDescription)"
+            let message = "Não consegui salvar seu progresso: \(error.localizedDescription)"
+            DispatchQueue.main.async { [weak self] in
+                self?.lastSaveError = message
+            }
         }
     }
 
@@ -322,21 +387,40 @@ final class LibraryStore: ObservableObject {
             completion([], nil)
             return
         }
+        activeImports += 1
         isImporting = true
+        importProgress = ImportProgress(current: 1, total: urls.count,
+                                        fileName: urls[0].lastPathComponent,
+                                        organizing: false)
         Task.detached(priority: .userInitiated) { [weak self] in
             var infos: [ImportedFileInfo] = []
             var failed: [String] = []
-            for url in urls {
+            for (index, url) in urls.enumerated() {
+                // Etapa visível antes de ler cada arquivo: nome e N de M.
+                await MainActor.run { [weak self] in
+                    self?.importProgress = ImportProgress(
+                        current: index + 1, total: urls.count,
+                        fileName: url.lastPathComponent, organizing: false)
+                }
                 if let info = Self.readFileInfo(url: url) {
                     infos.append(info)
                 } else {
                     failed.append(url.lastPathComponent)
                 }
             }
+            await MainActor.run { [weak self] in
+                self?.importProgress = ImportProgress(
+                    current: urls.count, total: urls.count,
+                    fileName: "", organizing: true)
+            }
             await MainActor.run {
                 guard let self else { return }
-                self.isImporting = false
                 let firstID = self.applyImported(infos)
+                self.activeImports = max(0, self.activeImports - 1)
+                self.isImporting = self.activeImports > 0
+                if !self.isImporting {
+                    self.importProgress = nil
+                }
                 completion(failed, firstID)
             }
         }
@@ -394,7 +478,8 @@ final class LibraryStore: ObservableObject {
     /// Renomeia o livro (título vazio é ignorado). O título novo aparece em
     /// todo lugar: biblioteca, barra lateral, leitor e origem dos cartões.
     func renameBook(id: UUID, title: String) {
-        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Postel: espaços e quebras repetidas são arrumados, não recusados.
+        let clean = StudyLogic.cleanedTitle(title)
         guard !clean.isEmpty else { return }
         updateBook(id: id) { $0.title = clean }
     }
@@ -440,12 +525,22 @@ final class LibraryStore: ObservableObject {
 
     /// Resolve o URL atual do arquivo (segue o arquivo se ele for movido/renomeado).
     func resolveURL(for book: Book) -> URL? {
+        Self.resolveURLInfo(for: book)?.url
+    }
+
+    /// Versão sem estado, para resolver fora da thread principal (capa na
+    /// grade não pode travar a rolagem resolvendo bookmark na main).
+    static func resolveURL(for book: Book) -> URL? {
         resolveURLInfo(for: book)?.url
     }
 
     /// Como `resolveURL`, mas avisa se o bookmark está vencido (stale) e
     /// precisa ser recriado antes que pare de resolver.
     func resolveURLInfo(for book: Book) -> (url: URL, bookmarkIsStale: Bool)? {
+        Self.resolveURLInfo(for: book)
+    }
+
+    static func resolveURLInfo(for book: Book) -> (url: URL, bookmarkIsStale: Bool)? {
         if let bookmark = book.bookmarkData {
             // Tenta com e sem security scope: a criação pode ter caído no bookmark comum.
             let optionSets: [URL.BookmarkResolutionOptions] = [[.withSecurityScope], []]
@@ -616,6 +711,17 @@ final class LibraryStore: ObservableObject {
             book.bookmarks.append(BookmarkItem(
                 page: page, label: "\(book.unitNameCapitalized) \(page + 1)"))
             book.bookmarks.sort { $0.page < $1.page }
+        }
+    }
+
+    /// Marcador liga/desliga no mesmo botão: clicar de novo tira, com
+    /// reflexo imediato no ícone (antes o segundo clique não fazia nada).
+    func toggleBookmark(id: UUID, page: Int) {
+        guard let book = book(id: id), isValidPage(book, page) else { return }
+        if let existing = book.bookmarks.first(where: { $0.page == page }) {
+            deleteBookmark(id: id, bookmarkID: existing.id)
+        } else {
+            addBookmark(id: id, page: page)
         }
     }
 

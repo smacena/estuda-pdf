@@ -420,6 +420,146 @@ enum StudyLogic {
         !isRunning && remainingSeconds == oldFullSeconds
     }
 
+    // MARK: - Entrada tolerante e validação na hora (Postel)
+    //
+    // O app arruma a entrada em vez de exigir o formato exato: "p. 12",
+    // " 12 ", "12/300", "20 páginas" e "30 min" valem. Fora do intervalo,
+    // limita ao extremo e avisa (`.clamped`), em vez de recusar em silêncio
+    // ou só reclamar ao salvar. Sem número nenhum, `.invalid`.
+
+    enum TolerantNumberResult: Equatable {
+        /// Valor aceito como digitado (já dentro do intervalo).
+        case value(Int)
+        /// Valor fora do intervalo, limitado ao extremo mais próximo.
+        /// `requested` é o que a pessoa digitou, para a mensagem poder dizer.
+        case clamped(Int, requested: Int)
+        /// Nenhum número reconhecível no texto.
+        case invalid
+
+        /// O número final a usar, se houver.
+        var resolvedValue: Int? {
+            switch self {
+            case .value(let value): return value
+            case .clamped(let value, _): return value
+            case .invalid: return nil
+            }
+        }
+    }
+
+    /// Lê o primeiro número do texto e limita ao intervalo. Aceita sinal
+    /// negativo, separador de milhar ("1.000"), decimal com vírgula ou ponto
+    /// ("12,5" vira 12: página/meta é inteiro, trunca) e texto ao redor.
+    /// Número absurdo é limitado antes de qualquer conta (sem overflow).
+    static func parseTolerantInteger(_ text: String,
+                                     range: ClosedRange<Int>) -> TolerantNumberResult {
+        let characters = Array(text)
+        var index = 0
+        var negative = false
+        // Procura o primeiro dígito; um "-" colado nele é o sinal.
+        while index < characters.count, !characters[index].isNumber {
+            if characters[index] == "-",
+               index + 1 < characters.count, characters[index + 1].isNumber {
+                negative = true
+            } else if !characters[index].isWhitespace {
+                negative = false
+            }
+            index += 1
+        }
+        guard index < characters.count else { return .invalid }
+
+        var token = ""
+        while index < characters.count,
+              characters[index].isNumber || characters[index] == "."
+                || characters[index] == "," {
+            token.append(characters[index])
+            index += 1
+        }
+        // Pontuação solta no fim ("12." de fim de frase) não é decimal.
+        while token.last == "." || token.last == "," {
+            token.removeLast()
+        }
+        guard let magnitude = tolerantMagnitude(token) else { return .invalid }
+        let requested = negative ? -magnitude : magnitude
+        if requested < range.lowerBound {
+            return .clamped(range.lowerBound, requested: requested)
+        }
+        if requested > range.upperBound {
+            return .clamped(range.upperBound, requested: requested)
+        }
+        return .value(requested)
+    }
+
+    /// Magnitude de um token como "12", "1.000" (milhar) ou "12,5" (decimal).
+    /// Teto de 1 bilhão: acima disso o clamp do intervalo decide, sem overflow.
+    private static func tolerantMagnitude(_ token: String) -> Int? {
+        let cap = 1_000_000_000
+        let parts = token.split(separator: ".", omittingEmptySubsequences: false)
+        // "1.000" / "12.345.678": grupos de 3 depois do primeiro = milhar.
+        if parts.count > 1,
+           parts.dropFirst().allSatisfy({ $0.count == 3 && $0.allSatisfy(\.isNumber) }),
+           parts[0].allSatisfy(\.isNumber), !parts[0].isEmpty {
+            let digits = parts.joined()
+            if digits.count > 10 { return cap }
+            return min(cap, Int(digits) ?? cap)
+        }
+        let normalized = token.replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(normalized), value.isFinite, value >= 0 else {
+            return nil
+        }
+        // Teto antes de converter: Int(Double enorme) estoura e derruba o app.
+        if value >= Double(cap) { return cap }
+        return Int(value)
+    }
+
+    /// Ir para página/seção: devolve o número (base 1) já limitado ao total.
+    static func parsePageInput(_ text: String,
+                               totalPages: Int) -> TolerantNumberResult {
+        parseTolerantInteger(text, range: 1...max(1, totalPages))
+    }
+
+    /// Título renomeado arrumado: espaços e quebras repetidas viram um
+    /// espaço só e as pontas são aparadas. Vazio continua vazio (a tela
+    /// avisa na hora e não deixa salvar).
+    static func cleanedTitle(_ text: String) -> String {
+        text.components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    // MARK: - Progresso visível (ilusão do trabalho + espera com prazo)
+
+    /// Fração da importação já concluída, 0...1, sem dividir por zero.
+    static func importProgressFraction(completed: Int, total: Int) -> Double {
+        guard total > 0 else { return 0 }
+        return min(1, max(0, Double(completed) / Double(total)))
+    }
+
+    /// Rótulo da etapa atual da importação: arquivo N de M, nome e quantos
+    /// faltam depois dele. Prazo honesto: conta arquivos, não inventa tempo.
+    static func importProgressLabel(current: Int, total: Int,
+                                    fileName: String) -> String {
+        let safeTotal = max(1, total)
+        let safeCurrent = min(max(1, current), safeTotal)
+        let remaining = safeTotal - safeCurrent
+        var label = "Lendo arquivo \(safeCurrent) de \(safeTotal): \(fileName)"
+        if remaining > 0 {
+            label += remaining == 1
+                ? " • falta 1 arquivo"
+                : " • faltam \(remaining) arquivos"
+        }
+        return label
+    }
+
+    /// Rótulo da busca em andamento: mostra o que já achou, em vez de só
+    /// girar. O total final só existe quando a busca termina.
+    static func searchProgressLabel(found: Int) -> String {
+        switch found {
+        case ..<1: return "Buscando…"
+        case 1: return "Buscando… 1 resultado até agora"
+        default: return "Buscando… \(found) resultados até agora"
+        }
+    }
+
     // MARK: - Texto selecionado no PDF
 
     /// Limpa o texto vindo da seleção do PDFKit para virar flashcard legível:

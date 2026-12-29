@@ -325,33 +325,41 @@ struct PDFKitView: NSViewRepresentable {
             controller.beginLoading()
         }
 
-        guard let document = PDFDocument(url: url) else {
-            DispatchQueue.main.async { [controller] in
-                controller.failLoading("Não consegui abrir este PDF. O arquivo pode estar corrompido.")
+        // Abrir o documento fora da thread principal: clicar no livro
+        // troca de tela na hora e mostra o esqueleto da página enquanto o
+        // PDF grande abre, em vez de congelar a janela no clique. O
+        // documento nasce na tarefa e só é tocado na main depois da
+        // entrega (nunca das duas ao mesmo tempo).
+        let coordinator = context.coordinator
+        let targetURL = url
+        let targetPage = initialPage
+        let loaded = onDocumentLoaded
+        let pageChanged = onPageChange
+        coordinator.loadTask = Task.detached(priority: .userInitiated) {
+            let document = PDFDocument(url: targetURL)
+            await MainActor.run {
+                // Tela trocou/fechou enquanto abria: descarta o resultado.
+                guard !coordinator.isDismantled else { return }
+                guard let document else {
+                    controller.failLoading("Não consegui abrir este PDF. O arquivo pode estar corrompido.")
+                    return
+                }
+                if document.isLocked {
+                    controller.failLoading("Este PDF está protegido por senha e não pode ser aberto aqui.")
+                    return
+                }
+                if document.pageCount == 0 {
+                    controller.failLoading("Este PDF está vazio (nenhuma página).")
+                    return
+                }
+                view.document = document
+                coordinator.observe(view)
+                let page = min(max(targetPage, 0), document.pageCount - 1)
+                controller.finishLoading(document: document, view: view)
+                loaded(document.pageCount)
+                controller.goTo(page: page)
+                pageChanged(page)
             }
-            return view
-        }
-        if document.isLocked {
-            DispatchQueue.main.async { [controller] in
-                controller.failLoading("Este PDF está protegido por senha e não pode ser aberto aqui.")
-            }
-            return view
-        }
-        if document.pageCount == 0 {
-            DispatchQueue.main.async { [controller] in
-                controller.failLoading("Este PDF está vazio (nenhuma página).")
-            }
-            return view
-        }
-
-        view.document = document
-        context.coordinator.observe(view)
-        let page = min(max(initialPage, 0), document.pageCount - 1)
-        DispatchQueue.main.async {
-            controller.finishLoading(document: document, view: view)
-            onDocumentLoaded(document.pageCount)
-            controller.goTo(page: page)
-            onPageChange(page)
         }
         return view
     }
@@ -362,11 +370,15 @@ struct PDFKitView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ nsView: PDFView, coordinator: Coordinator) {
+        coordinator.isDismantled = true
+        coordinator.loadTask?.cancel()
         coordinator.stopObserving()
     }
 
     final class Coordinator: NSObject {
         var onPageChange: (Int) -> Void
+        var loadTask: Task<Void, Never>?
+        var isDismantled = false
         private weak var controller: ReaderController?
         private var observers: [NSObjectProtocol] = []
 

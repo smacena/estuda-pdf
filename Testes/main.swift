@@ -1773,6 +1773,99 @@ checkEqual("Seleção sem fórmula intacta",
                formulas: renderedFormulas),
            "depois")
 
+// Entrada tolerante (Postel) e validação na hora.
+checkEqual("Postel página simples",
+           StudyLogic.parsePageInput("12", totalPages: 300), .value(12))
+checkEqual("Postel página com espaços",
+           StudyLogic.parsePageInput("  12  ", totalPages: 300), .value(12))
+checkEqual("Postel página com prefixo",
+           StudyLogic.parsePageInput("p. 12", totalPages: 300), .value(12))
+checkEqual("Postel página com total escrito",
+           StudyLogic.parsePageInput("12/300", totalPages: 300), .value(12))
+checkEqual("Postel página com zeros à esquerda",
+           StudyLogic.parsePageInput("012", totalPages: 300), .value(12))
+checkEqual("Postel seção escrita por extenso ao redor",
+           StudyLogic.parsePageInput("seção 3", totalPages: 20), .value(3))
+checkEqual("Postel página além do total limita e avisa",
+           StudyLogic.parsePageInput("999", totalPages: 300),
+           .clamped(300, requested: 999))
+checkEqual("Postel página zero limita para a primeira",
+           StudyLogic.parsePageInput("0", totalPages: 300),
+           .clamped(1, requested: 0))
+checkEqual("Postel página negativa limita para a primeira",
+           StudyLogic.parsePageInput("-5", totalPages: 300),
+           .clamped(1, requested: -5))
+checkEqual("Postel sem número é inválido",
+           StudyLogic.parsePageInput("abc", totalPages: 300), .invalid)
+checkEqual("Postel vazio é inválido",
+           StudyLogic.parsePageInput("   ", totalPages: 300), .invalid)
+checkEqual("Postel total desconhecido não quebra",
+           StudyLogic.parsePageInput("5", totalPages: 0),
+           .clamped(1, requested: 5))
+checkEqual("Postel meta com unidade",
+           StudyLogic.parseTolerantInteger("20 páginas", range: 1...200),
+           .value(20))
+checkEqual("Postel minutos com unidade",
+           StudyLogic.parseTolerantInteger("30 min", range: 5...600),
+           .value(30))
+checkEqual("Postel meta acima do limite",
+           StudyLogic.parseTolerantInteger("999", range: 1...200),
+           .clamped(200, requested: 999))
+checkEqual("Postel milhar com ponto",
+           StudyLogic.parseTolerantInteger("1.000", range: 5...600),
+           .clamped(600, requested: 1000))
+checkEqual("Postel decimal com vírgula trunca",
+           StudyLogic.parseTolerantInteger("12,5", range: 1...200),
+           .value(12))
+checkEqual("Postel número absurdo sem overflow",
+           StudyLogic.parseTolerantInteger("99999999999999999999",
+                                           range: 1...200),
+           .clamped(200, requested: 1_000_000_000))
+checkEqual("Postel hífen solto não vira sinal",
+           StudyLogic.parsePageInput("página - 12", totalPages: 300),
+           .value(12))
+checkEqual("Postel resolvedValue inválido é nil",
+           StudyLogic.TolerantNumberResult.invalid.resolvedValue, nil)
+checkEqual("Título arrumado colapsa espaços e quebras",
+           StudyLogic.cleanedTitle("  Geometria\n\n  Analítica   I "),
+           "Geometria Analítica I")
+checkEqual("Título só de espaços fica vazio",
+           StudyLogic.cleanedTitle("   \n  "), "")
+checkEqual("Título normal intacto",
+           StudyLogic.cleanedTitle("Cálculo I"), "Cálculo I")
+
+// Progresso visível: importação e busca.
+checkClose("Importação fração metade",
+           StudyLogic.importProgressFraction(completed: 2, total: 4), 0.5)
+checkClose("Importação fração sem arquivos",
+           StudyLogic.importProgressFraction(completed: 0, total: 0), 0)
+checkClose("Importação fração com teto",
+           StudyLogic.importProgressFraction(completed: 9, total: 4), 1)
+checkEqual("Importação rótulo com faltantes",
+           StudyLogic.importProgressLabel(current: 2, total: 5,
+                                          fileName: "calculo.pdf"),
+           "Lendo arquivo 2 de 5: calculo.pdf • faltam 3 arquivos")
+checkEqual("Importação rótulo último arquivo",
+           StudyLogic.importProgressLabel(current: 5, total: 5,
+                                          fileName: "calculo.pdf"),
+           "Lendo arquivo 5 de 5: calculo.pdf")
+checkEqual("Importação rótulo falta um",
+           StudyLogic.importProgressLabel(current: 4, total: 5,
+                                          fileName: "calculo.pdf"),
+           "Lendo arquivo 4 de 5: calculo.pdf • falta 1 arquivo")
+checkEqual("Importação rótulo arquivo único",
+           StudyLogic.importProgressLabel(current: 1, total: 1,
+                                          fileName: "notas.md"),
+           "Lendo arquivo 1 de 1: notas.md")
+checkEqual("Busca rótulo sem resultados ainda",
+           StudyLogic.searchProgressLabel(found: 0), "Buscando…")
+checkEqual("Busca rótulo um resultado",
+           StudyLogic.searchProgressLabel(found: 1),
+           "Buscando… 1 resultado até agora")
+checkEqual("Busca rótulo vários resultados",
+           StudyLogic.searchProgressLabel(found: 42),
+           "Buscando… 42 resultados até agora")
+
 print("")
 print("\(checks - failures)/\(checks) verificações passaram")
 if failures > 0 {

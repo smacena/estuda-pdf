@@ -29,7 +29,13 @@ struct MarkdownReaderView: View {
     @State private var dwellWork: DispatchWorkItem?
     @State private var searchText = ""
     @State private var showInspector = true
-    @State private var inspectorTab: InspectorTab = .outline
+    // Padrão pré-marcado: a aba do painel fica como foi deixada.
+    @AppStorage("markdownInspectorTab") private var inspectorTab: InspectorTab = .outline
+    @State private var sectionInputHint: String?
+    @State private var sectionInputHintFor: String?
+    /// False entre o documento parseado e a primeira renderização: o
+    /// esqueleto aparece um ciclo antes de o texto pesado montar.
+    @State private var documentReady = false
     @State private var showingRelink = false
     @State private var relinkFailed = false
     @State private var showingResetConfirm = false
@@ -88,7 +94,7 @@ struct MarkdownReaderView: View {
             noteSaveWork?.cancel()
             saveNoteDraft()
             store.savePosition(id: bookID, page: currentSection)
-            store.flushSave()
+            store.flushSaveAndWait()
         }
         .onReceive(NotificationCenter.default.publisher(
             for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -164,7 +170,7 @@ struct MarkdownReaderView: View {
                 header(book: book)
                 Divider()
                 ZStack {
-                    if let document, let url = resolvedURL {
+                    if let document, let url = resolvedURL, documentReady {
                         MarkdownTextView(
                             document: document,
                             baseDirectory: url.deletingLastPathComponent(),
@@ -181,13 +187,9 @@ struct MarkdownReaderView: View {
                     } else if let loadErrorMessage {
                         loadErrorView(message: loadErrorMessage)
                     } else {
-                        VStack(spacing: 10) {
-                            ProgressView()
-                            Text("Carregando documento…")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        // Esqueleto na forma do texto + etapa escrita.
+                        ReaderSkeletonView(
+                            caption: "Lendo e formatando \(book.title)…")
                     }
                 }
             }
@@ -258,14 +260,14 @@ struct MarkdownReaderView: View {
                 .help("Cria um flashcard a partir do texto selecionado")
 
                 Button {
-                    store.addBookmark(id: bookID, page: currentSection)
+                    store.toggleBookmark(id: bookID, page: currentSection)
                 } label: {
                     Image(systemName: book.bookmarks.contains(where: { $0.page == currentSection })
                           ? "bookmark.fill" : "bookmark")
                 }
                 .keyboardShortcut("b", modifiers: .command)
-                .help("Adicionar marcador nesta seção (⌘B)")
-                .accessibilityLabel("Adicionar marcador nesta seção")
+                .help("Marcar/desmarcar esta seção (⌘B)")
+                .accessibilityLabel("Marcar ou desmarcar esta seção")
 
                 Button {
                     reloadFromDisk()
@@ -297,12 +299,22 @@ struct MarkdownReaderView: View {
                     .frame(width: 52)
                     .multilineTextAlignment(.center)
                     .onSubmit {
-                        if let value = Int(sectionInput.trimmingCharacters(in: .whitespaces)),
-                           value >= 1, value <= sectionCount {
+                        // Postel: "seção 3", " 3 " e "3/20" valem; fora do
+                        // intervalo vai ao extremo e avisa na hora.
+                        switch StudyLogic.parsePageInput(sectionInput,
+                                                         totalPages: sectionCount) {
+                        case .value(let value):
                             controller.goTo(section: value - 1)
                             sectionInput = "\(value)"
-                        } else {
+                        case .clamped(let value, let requested):
+                            controller.goTo(section: value - 1)
+                            sectionInput = "\(value)"
+                            sectionInputHint = "Só vai até \(sectionCount): fui para a seção \(value) (você pediu \(requested))."
+                            sectionInputHintFor = sectionInput
+                        case .invalid:
                             sectionInput = "\(currentSection + 1)"
+                            sectionInputHint = "Digite o número da seção (1 a \(max(sectionCount, 1)))."
+                            sectionInputHintFor = sectionInput
                         }
                     }
 
@@ -331,6 +343,10 @@ struct MarkdownReaderView: View {
                 Button("Ajustar") {
                     fontScale = 1
                 }
+                Text("\(Int((fontScale * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 38, alignment: .leading)
 
                 Button {
                     fontScale = min(2.0, fontScale + 0.1)
@@ -355,14 +371,22 @@ struct MarkdownReaderView: View {
                             }
                         }
 
-                    if controller.searchCount == 0, controller.hasSearched,
-                       !searchText.isEmpty {
+                    if controller.isSearching {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Buscando no documento…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
+                    if !controller.isSearching, controller.searchCount == 0,
+                       controller.hasSearched, !searchText.isEmpty {
                         Text("Nenhum resultado")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize()
                     }
-                    if controller.searchCount > 0 {
+                    if !controller.isSearching, controller.searchCount > 0 {
                         Text("\(controller.searchIndex + 1)/\(controller.searchCount)\(controller.searchTruncated ? "+" : "")")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -394,6 +418,13 @@ struct MarkdownReaderView: View {
                 }
             }
             .buttonStyle(.borderless)
+
+            if let sectionInputHint, sectionInput == sectionInputHintFor {
+                Text(sectionInputHint)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -455,14 +486,7 @@ struct MarkdownReaderView: View {
                     .buttonStyle(.plain)
                 }
             } else {
-                VStack(spacing: 8) {
-                    ProgressView()
-                    Text("Carregando índice…")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding()
+                OutlineSkeletonView()
             }
         }
     }
@@ -783,8 +807,17 @@ struct MarkdownReaderView: View {
                     return
                 }
                 loadErrorMessage = nil
+                let firstLoad = document == nil
                 document = parsed
                 renderToken += 1
+                if firstLoad {
+                    // Deixa o esqueleto pintar antes da renderização
+                    // pesada do texto: o clique já respondeu na tela.
+                    documentReady = false
+                    DispatchQueue.main.async { documentReady = true }
+                } else {
+                    documentReady = true
+                }
                 store.refreshResolvedFile(id: bookID, url: url,
                                           bookmarkIsStale: false,
                                           knownTotalPages: parsed.sections.count)
@@ -818,6 +851,9 @@ final class MarkdownTextController: ObservableObject {
     @Published private(set) var searchIndex = 0
     @Published private(set) var searchTruncated = false
     @Published private(set) var hasSearched = false
+    @Published private(set) var isSearching = false
+    /// Busca nova invalida o resultado da anterior que ainda estiver voando.
+    private var searchToken = 0
 
     weak var textView: NSTextView?
     var sectionRanges: [NSRange] = []
@@ -857,16 +893,30 @@ final class MarkdownTextController: ObservableObject {
 
     func search(_ query: String) {
         guard let textView else { return }
-        let result = FormulaText.searchRanges(of: query, in: textView.string,
-                                              formulas: formulas)
-        searchRanges = result.ranges
-        searchTruncated = result.truncated
-        searchCount = result.ranges.count
-        searchIndex = 0
-        hasSearched = true
-        highlightSearch()
-        if let first = searchRanges.first {
-            scrollTo(range: first)
+        // Fora da thread principal: documento grande não congela a tela
+        // no Enter da busca. Texto e fórmulas são valores, viajam seguros.
+        let text = textView.string
+        let formulasSnapshot = formulas
+        searchToken += 1
+        let token = searchToken
+        isSearching = true
+        hasSearched = false
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let result = FormulaText.searchRanges(of: query, in: text,
+                                                  formulas: formulasSnapshot)
+            await MainActor.run {
+                guard let self, token == self.searchToken else { return }
+                self.isSearching = false
+                self.searchRanges = result.ranges
+                self.searchTruncated = result.truncated
+                self.searchCount = result.ranges.count
+                self.searchIndex = 0
+                self.hasSearched = true
+                self.highlightSearch()
+                if let first = self.searchRanges.first {
+                    self.scrollTo(range: first)
+                }
+            }
         }
     }
 
@@ -885,6 +935,8 @@ final class MarkdownTextController: ObservableObject {
     }
 
     func clearSearch() {
+        searchToken += 1
+        isSearching = false
         searchRanges = []
         searchCount = 0
         searchIndex = 0
@@ -904,7 +956,9 @@ final class MarkdownTextController: ObservableObject {
         let full = NSRange(location: 0, length: (textView.string as NSString).length)
         layoutManager.removeTemporaryAttribute(.backgroundColor,
                                                forCharacterRange: full)
-        for (index, range) in searchRanges.enumerated() {
+        for (index, range) in searchRanges.enumerated()
+        where range.location >= 0
+            && range.location + range.length <= full.length {
             let color = index == searchIndex
                 ? NSColor.systemOrange.withAlphaComponent(0.55)
                 : NSColor.systemYellow.withAlphaComponent(0.45)
@@ -1061,27 +1115,41 @@ private struct MarkdownTextView: NSViewRepresentable {
         }
 
         func stopObserving() {
+            pendingRender?.cancel()
+            pendingRender = nil
             if let scrollObserver {
                 NotificationCenter.default.removeObserver(scrollObserver)
             }
             scrollObserver = nil
         }
 
+        private var pendingRender: DispatchWorkItem?
+
         func renderIfNeeded(document: MarkdownDocument, baseDirectory: URL,
                             fontScale: CGFloat, renderToken: Int) {
             let key = "\(renderToken)-\(fontScale)-\(baseDirectory.path)"
             guard key != lastRenderKey else { return }
-            // Mantém o ponto de leitura ao trocar a fonte ou reler o arquivo.
-            let topChar = topCharacterIndex()
-            render(document: document, baseDirectory: baseDirectory,
-                   fontScale: fontScale, renderToken: renderToken,
-                   scrollToSection: nil)
-            if let topChar, let textView = controller.textView,
-               topChar < (textView.string as NSString).length {
-                textView.scrollRangeToVisible(
-                    NSRange(location: topChar, length: 1))
-                controller.reportSectionAtTop()
+            // Cliques rápidos de zoom coalescem numa renderização só: o
+            // percentual na tela reage na hora, o texto pesado monta uma
+            // vez no tamanho final.
+            pendingRender?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                // Mantém o ponto de leitura ao trocar a fonte ou reler.
+                let topChar = self.topCharacterIndex()
+                self.render(document: document, baseDirectory: baseDirectory,
+                            fontScale: fontScale, renderToken: renderToken,
+                            scrollToSection: nil)
+                if let topChar, let textView = self.controller.textView,
+                   topChar < (textView.string as NSString).length {
+                    textView.scrollRangeToVisible(
+                        NSRange(location: topChar, length: 1))
+                    self.controller.reportSectionAtTop()
+                }
             }
+            pendingRender = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05,
+                                          execute: work)
         }
 
         func render(document: MarkdownDocument, baseDirectory: URL,

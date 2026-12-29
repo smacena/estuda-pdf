@@ -4,10 +4,11 @@ App nativo de macOS (SwiftUI + PDFKit) para estudar os PDFs e arquivos Markdown 
 O problema que ele resolve não é abrir PDF — é **estudar**: continuar de onde parou,
 registrar o avanço e manter constância.
 
-## O que tem no app (versão 2.4)
+## O que tem no app (versão 2.5)
 
 - **Biblioteca** com os cursos, capa (primeira página do PDF; selo MD no Markdown), total de páginas/seções e % estudado
-- **Fórmulas LaTeX no Markdown** (novidade da v2.4): `$...$` no meio do texto e `$$...$$` em bloco (o formato que o MinerU gera ao converter PDF para Markdown) são desenhados como fórmula de verdade — fração empilhada, raiz, somatório e integral com limites, gregas, matrizes (`pmatrix`, `cases`, `aligned`), `\left( \right)`, `\text{...}` e sub/sobrescritos aninhados. Tudo offline, sem dependência externa: nenhum comando LaTeX é executado, e fórmula fora do subconjunto suportado aparece como o texto original, legível. A busca encontra o texto da fórmula, e selecionar/copiar um trecho com fórmula leva o LaTeX original (bom para flashcard). Preço em reais ("R$ 10") não vira fórmula
+- **Percepção de velocidade** (novidade da v2.5): abrir livro troca de tela na hora e mostra o esqueleto da página enquanto o documento abre; importar mostra a etapa, o arquivo N de M, quantos faltam e a barra real, com cartões esqueleto na biblioteca; buscar no PDF mostra quantos resultados já achou; marcar página, marcador, nota e cartão refletem na tela no clique (a gravação em disco roda em segundo plano); ir para página/seção, meta diária e renomear aceitam formato tolerante ("p. 12", "20 páginas") e avisam na hora se o valor foi limitado; a ordenação da biblioteca e a aba do painel ficam como você deixou
+- **Fórmulas LaTeX no Markdown** (desde a v2.4): `$...$` no meio do texto e `$$...$$` em bloco (o formato que o MinerU gera ao converter PDF para Markdown) são desenhados como fórmula de verdade — fração empilhada, raiz, somatório e integral com limites, gregas, matrizes (`pmatrix`, `cases`, `aligned`), `\left( \right)`, `\text{...}` e sub/sobrescritos aninhados. Tudo offline, sem dependência externa: nenhum comando LaTeX é executado, e fórmula fora do subconjunto suportado aparece como o texto original, legível. A busca encontra o texto da fórmula, e selecionar/copiar um trecho com fórmula leva o LaTeX original (bom para flashcard). Preço em reais ("R$ 10") não vira fórmula
 - **Markdown (.md/.markdown)** (desde a v2.3): importar junto dos PDFs, leitura formatada (títulos, listas, código, tabelas, citações, imagens locais), busca, marcadores, notas e flashcard da seleção. O progresso é por **seções** (títulos do documento) em vez de páginas, e a meta diária conta seções nos arquivos Markdown. Editou o arquivo fora do app? Ele relê ao voltar para a janela (ou pelo botão de recarregar) sem apagar progresso, notas nem marcadores. Imagem remota **não é baixada** (aparece um aviso no lugar) e HTML embutido é mostrado como texto, nunca executado
 - **Leitor que reabre exatamente na página onde você parou**
 - **Marcar página como estudada** (ou "marcar até aqui") e **registrar exercícios feitos**
@@ -26,6 +27,24 @@ registrar o avanço e manter constância.
   busca e ordenação na biblioteca e Pomodoro em cartão na barra lateral
 
 Tudo funciona offline. Nenhum dado sai do seu Mac.
+
+### Regras de percepção de velocidade (v2.5)
+
+Entraram as que cabem de verdade num app local de estudo: **Postel** (entrada
+tolerante em página/seção, metas, renomear e flashcard), **ilusão do trabalho**
+(etapa escrita na importação, abertura e busca, em vez de rodinha), **validação
+na hora** (aviso enquanto digita, sem esperar salvar), **mostrar aos poucos**
+(grade preguiçosa e capas em segundo plano), **tela esqueleto** (página, índice
+e cartões de importação na forma do conteúdo), **interface otimista** (clique
+reflete na tela e a gravação vai para segundo plano), **0,1 segundo** (abrir
+PDF, buscar no Markdown e resolver capas fora da thread principal; zoom do
+Markdown coalesce cliques rápidos) e **espera com prazo** (arquivo N de M,
+quantos faltam e percentual real). O **efeito do padrão** já existia onde faz
+sentido (atividade ligada a 120 s, Pomodoro 25/5, verso do cartão pré-preenchido
+a partir da seleção); nesta versão a ordenação da biblioteca e a aba do painel
+passaram a lembrar a última escolha. Não entrou prazo em segundos/ETA: o app
+não sabe quanto um PDF grande demora para abrir, então mostra contagem e
+fração reais em vez de inventar um tempo.
 
 ## Requisitos
 
